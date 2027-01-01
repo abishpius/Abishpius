@@ -28,7 +28,7 @@ MATH = re.compile(r"(`+[^`]*`+)|\$\$(.+?)\$\$|\\\((.+?)\\\)", re.S)
 
 def sanitize(content: str) -> str:
     return nh3.clean(content, tags=TAGS, attributes=ATTRIBUTES, url_schemes={"http", "https", "mailto"},
-                     link_rel="noopener noreferrer")
+                     link_rel="noopener noreferrer", set_tag_attribute_values={"a": {"target": "_blank"}})
 
 
 def code_block(info: str, code: str) -> str:

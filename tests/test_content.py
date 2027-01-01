@@ -90,6 +90,13 @@ def test_word_count_ignores_code_and_citations():
     assert word_count("one two [S1]\n\n```python\na b c d\n```\n\nthree") == 3
 
 
+def test_article_links_open_in_a_new_tab_but_citations_do_not():
+    html, _ = render_markdown("See [the docs](https://example.com/a) [S1].")
+    outside, citation = re.findall(r"<a [^>]*>", html)
+    assert 'target="_blank"' in outside and "noopener" in outside
+    assert "target" not in citation
+
+
 def test_markdown_rendering():
     html, toc = render_markdown("## First part [S1]\n\nText [S1, S2] and `[x]` with \\(a < b\\).\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
                                 "```python\nif a < b:\n    pass\n```\n\n$$x^2$$\n")
