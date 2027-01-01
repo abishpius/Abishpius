@@ -1,38 +1,48 @@
-"""Validate a generated bundle again, write the article and commit it.
+"""Validate a generated bundle again, write the article, commit it and push it.
 
-This runs in the only job that can write to the repository. That job holds no AI keys and
-trusts nothing in the bundle: content is re-checked, and only approved paths are committed.
+Runs after the AI calls have finished and trusts nothing in the bundle: content is re-checked,
+the test suite must pass, and only approved paths are committed. Uses the existing Git sign-in.
 """
 from __future__ import annotations
 
+import html
 import os
 import subprocess
 import sys
-from pathlib import Path
+import time
 
-from . import build_site
-from .budget import commit_usage
-from .common import POSTS, ROOT, log, normalize_url, now_local, read_json, source_kind, source_tier, write_text
-from .deduplication import add_to_history, already_ran, find_duplicate, load_history
+from . import build_site, state
+from .common import (POSTS, ROOT, log, normalize_url, now_local, run_quiet, settings, slugify, source_kind, source_tier,
+                     write_text)
+from .deduplication import add_to_history, already_published, find_duplicate, load_history
+from .net import FetchError, fetch
 from .validation import check_article
 
 APPROVED = ("blog/", "assets/blog/covers/", "content/posts/", "data/", "index.html", "rss.xml", "sitemap.xml", "robots.txt")
-BOT = ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com")
 
 
 class PublishError(Exception):
-    pass
+    """`retry` is True when the same article may be tried again later, such as after a network failure."""
+
+    def __init__(self, message: str, retry: bool = False):
+        super().__init__(message)
+        self.retry = retry
 
 
-def git(*args: str, check: bool = True) -> str:
-    done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
-    if check and done.returncode:
-        raise PublishError(f"git {args[0]} failed: {done.stderr.strip()[-500:]}")
+def run_git(*args: str) -> subprocess.CompletedProcess:
+    # Never wait for a password prompt or open a sign-in window.
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+    try:
+        return run_quiet(["git", *args], cwd=ROOT, env=env, text=True, encoding="utf-8", errors="replace", timeout=180)
+    except subprocess.TimeoutExpired:
+        raise PublishError(f"git {args[0]} timed out", retry=True) from None
+
+
+def git(*args: str, retry: bool = False) -> str:
+    done = run_git(*args)
+    if done.returncode:
+        raise PublishError(f"git {args[0]} failed: {done.stderr.strip()[-500:]}", retry)
     return done.stdout
-
-
-def in_ci() -> bool:
-    return os.environ.get("GITHUB_ACTIONS") == "true"
 
 
 def changed_paths() -> list[str]:
@@ -62,7 +72,6 @@ def make_post(bundle: dict, slug: str) -> tuple[dict, str]:
 
 
 def choose_slug(title: str, published: list[str]) -> str:
-    from .common import slugify
     slug = slugify(title)
     if not slug:
         raise PublishError("title does not produce a slug")
@@ -71,12 +80,11 @@ def choose_slug(title: str, published: list[str]) -> str:
     return slug
 
 
-def apply_bundle(bundle: dict, run_id: str) -> dict | None:
-    """Write the article and rebuild the site. Returns the post, or None if it was already handled."""
+def apply_bundle(bundle: dict, run_id: str) -> dict:
+    """Write the article and rebuild the site. Returns the post."""
     history = load_history()
-    if reason := already_ran(history, run_id, bundle["trigger"] == "schedule"):
-        log.info("nothing to publish: %s", reason)
-        return None
+    if reason := already_published(history):
+        raise PublishError(reason)
     article = {**bundle["article"], "body_markdown": bundle["body"]}
     problems = check_article(article, bundle["sources"], deep_dive=bundle["topic"]["deep_dive"])
     if problems:
@@ -100,72 +108,115 @@ def apply_bundle(bundle: dict, run_id: str) -> dict | None:
 
 
 def run_tests() -> None:
-    done = subprocess.run([sys.executable, "-m", "pytest", "-q", "tests"], cwd=ROOT, capture_output=True, text=True)
+    python = sys.executable.replace("pythonw.exe", "python.exe")
+    done = run_quiet([python, "-m", "pytest", "-q", "tests"], cwd=ROOT, text=True, encoding="utf-8", errors="replace",
+                     env={**os.environ, "BLOG_NESTED_TEST": "1"}, timeout=900)
     if done.returncode:
         raise PublishError("tests failed after adding the article:\n" + done.stdout[-3000:])
 
 
 def discard() -> None:
-    """Undo this run's edits. Only called after the tree was confirmed clean at the start."""
+    """Undo an unfinished article. Only called when the tree was clean before the article was written."""
     git("restore", "--staged", "--worktree", "--", *[a for a in APPROVED if git("ls-files", "--", a)])
     git("clean", "-fdq", "--", *APPROVED)
 
 
-def sync(branch: str) -> None:
-    git("fetch", "origin", branch)
-    if in_ci():  # a disposable clone, so dropping an unpushed commit is safe
-        git("reset", "--hard", f"origin/{branch}")
-    else:
-        git("merge", "--ff-only", f"origin/{branch}")
+def check_repository() -> None:
+    cfg = settings()["publishing"]
+    remote = git("remote", "get-url", "origin").strip()
+    if remote.removesuffix(".git").rstrip("/") != cfg["remote"]:
+        raise PublishError(f"origin is not {cfg['remote']}")
+    if (branch := git("rev-parse", "--abbrev-ref", "HEAD").strip()) != cfg["branch"]:
+        raise PublishError(f"the checkout is on {branch}, not {cfg['branch']}")
 
 
-def commit_and_push(message: str, branch: str) -> bool:
-    """Return False if someone else pushed first. Never forces."""
-    paths = changed_paths()
-    if not paths:
-        return True
-    if bad := unapproved(paths):
-        raise PublishError(f"refusing to commit unexpected paths: {bad[:5]}")
-    git("add", "--", *paths)
-    identity = ["-c", f"user.name={BOT[0]}", "-c", f"user.email={BOT[1]}"] if in_ci() else []
-    git(*identity, "commit", "-m", message)
-    pushed = subprocess.run(["git", "push", "origin", f"HEAD:{branch}"], cwd=ROOT, capture_output=True, text=True)
-    if pushed.returncode == 0:
-        return True
-    if "rejected" in pushed.stderr and "protected" not in pushed.stderr.lower():
-        log.warning("push rejected because the branch moved; retrying on top of it")
-        return False
-    raise PublishError(f"push failed: {pushed.stderr.strip()[-500:]}")
+def prepare() -> bool:
+    """Clean up after an interrupted run and fast-forward to the remote. Returns True if code changed.
 
-
-def finalize(out: Path, run_id: str, *, publish: bool) -> dict | None:
-    """Publish the bundle in `out` (if allowed) and record spending. Retries when the branch moves."""
-    branch = git("rev-parse", "--abbrev-ref", "HEAD").strip()
+    Only leftovers recorded by this program are removed. Anything else stops the run.
+    """
+    check_repository()
+    target = f"origin/{settings()['publishing']['branch']}"
+    marker = state.load().get("publishing") or {}
+    ours = marker.get("repo") == str(ROOT)
     if dirty := changed_paths():
-        raise PublishError(f"commit or stash local changes first: {dirty[:5]}")
-    status = read_json(out / "status.json", {})
-    bundle = read_json(out / "bundle.json") if publish and status.get("status") == "ready" else None
-    for attempt in range(3):
-        sync(branch)
-        post, failure = None, None
-        if bundle:
-            try:
-                post = apply_bundle(bundle, run_id)
-                if post:
-                    run_tests()
-            except Exception as exc:  # keep the live site, still record what was spent
-                discard()
-                post, failure = None, exc
-        commit_usage(out / "usage.json", run_id)
-        title = post["title"] if post else None
-        done = commit_and_push(f"blog: publish {title}" if title else "blog: record automation usage", branch)
-        if done and failure:
-            raise failure if isinstance(failure, PublishError) else PublishError(str(failure)) from failure
-        if done:
-            return post
-        if not in_ci():
-            raise PublishError("the remote branch moved; pull and push the local commit yourself")
-    raise PublishError("could not push after three attempts")
+        if not ours or unapproved(dirty):
+            raise PublishError(f"the working tree has unexpected changes: {dirty[:5]}")
+        log.warning("removing an unfinished article left by an interrupted run")
+        discard()
+    git("fetch", "origin", settings()["publishing"]["branch"], retry=True)
+    if int(git("rev-list", "--count", f"{target}..HEAD")):
+        if not ours or git("rev-parse", "HEAD").strip() != marker.get("commit"):
+            raise PublishError("the checkout has local commits that were not pushed")
+        log.warning("dropping a local commit that never reached GitHub; the article will be committed again")
+        git("reset", "--hard", target)
+    if ours:
+        state.update(publishing=None)
+    before = git("rev-parse", "HEAD").strip()
+    git("merge", "--ff-only", target)
+    return bool(git("diff", "--name-only", before, "HEAD", "--", "automation", "templates").strip())
+
+
+def on_remote(commit: str) -> bool:
+    """Ask GitHub whether the branch contains the commit."""
+    branch = settings()["publishing"]["branch"]
+    git("fetch", "origin", branch, retry=True)
+    return run_git("merge-base", "--is-ancestor", commit, f"origin/{branch}").returncode == 0
+
+
+def push(commit: str) -> None:
+    """Push without force. Afterwards the commit is confirmed on GitHub, or removed locally, or left for `prepare`."""
+    branch = settings()["publishing"]["branch"]
+    done = run_git("push", "origin", f"HEAD:refs/heads/{branch}")
+    if on_remote(commit):  # also covers a push that worked but reported an error
+        return
+    git("reset", "--hard", f"origin/{branch}")
+    state.update(publishing=None)
+    raise PublishError(f"push failed: {done.stderr.strip()[-500:]}", retry=True)
+
+
+def publish(bundle: dict, run_id: str, allowed=lambda: None) -> tuple[dict, str]:
+    """Commit and push one article. Returns (post, commit). `allowed` may raise just before the push."""
+    if dirty := changed_paths():
+        raise PublishError(f"the working tree has unexpected changes: {dirty[:5]}")
+    state.update(publishing={"repo": str(ROOT), "run_id": run_id, "commit": None})
+    try:
+        post = apply_bundle(bundle, run_id)
+        run_tests()
+        paths = changed_paths()
+        if bad := unapproved(paths):
+            raise PublishError(f"refusing to commit unexpected paths: {bad[:5]}")
+        allowed()
+        git("add", "--", *paths)
+        git("commit", "-m", f"blog: publish {post['title']}")
+    except Exception as exc:
+        discard()
+        state.update(publishing=None)
+        raise exc if isinstance(exc, PublishError) else PublishError(f"could not prepare the article: {exc}") from exc
+    commit = git("rev-parse", "HEAD").strip()
+    state.update(publishing={"repo": str(ROOT), "run_id": run_id, "commit": commit})
+    push(commit)
+    state.update(publishing=None)
+    return post, commit
+
+
+def article_url(slug: str) -> str:
+    return f"{settings()['site']['url']}/blog/{slug}/"
+
+
+def is_live(title: str, url: str) -> bool:
+    try:
+        return title in html.unescape(fetch(f"{url}?check={int(time.time())}").text)
+    except FetchError:
+        return False
+
+
+def wait_until_live(title: str, url: str, minutes: float) -> bool:
+    """Poll the public article page until the deployment shows it."""
+    deadline = time.monotonic() + minutes * 60
+    while not (live := is_live(title, url)) and time.monotonic() < deadline:
+        time.sleep(15)
+    return live
 
 
 def describe_sources(sources: list[dict]) -> list[dict]:

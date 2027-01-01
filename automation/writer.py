@@ -5,15 +5,10 @@ import json
 
 from .common import prompt, settings
 from .providers import Provider
+from .ranking import TEXT, TEXTS as STRINGS, _object
 from .research import source_block
 
 
-def _object(**properties) -> dict:
-    return {"type": "object", "additionalProperties": False, "required": list(properties), "properties": properties}
-
-
-TEXT = {"type": "string"}
-STRINGS = {"type": "array", "items": TEXT}
 SCHEMA = _object(
     title=TEXT, cover_title=TEXT, description=TEXT,
     category={"type": "string", "enum": list(settings()["categories"])},
@@ -36,6 +31,10 @@ def write(provider: Provider, topic: dict, sources: list[dict], related: list[di
     task = (f"Write the article.\n\nTopic: {topic['title']}\nPublished: {topic.get('published') or 'unknown'}\n"
             f"Question to answer: {topic.get('angle') or 'What should practitioners understand about this?'}\n"
             f"Length: {cfg['quality']['min_words']} to {limit} words, excluding code. Use only the length the material earns.")
+    if topic.get("outline"):
+        task += (f"\n\nThe editor's plan, to adapt where the sources lead elsewhere. It is not evidence.\n"
+                 f"Working title: {topic['proposed_title']}\nWhy it matters: {topic['significance']}\n"
+                 f"Readers: {topic['audience']}\nOutline:\n" + "\n".join(f"- {o}" for o in topic["outline"]))
     if related:
         links = "\n".join(f"- {a['title']}: {cfg['site']['url']}/blog/{a['slug']}/" for a in related)
         task += ("\n\nEarlier articles on this blog. If this development builds on one, link to it once with a Markdown "

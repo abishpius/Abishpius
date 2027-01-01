@@ -56,7 +56,7 @@ def test_repository_site_is_current_and_linked(tmp_path):
 
 def test_private_files_are_not_deployed(site):
     names = {p.name for p in site[0].iterdir()}
-    assert not names & {"automation", "data", "tests", "templates", "content", "README.md", ".github", ".git", "out"}
+    assert not names & {"automation", "data", "tests", "templates", "content", "scripts", "README.md", ".github", ".git", "out"}
     assert {"index.html", "style.css", "script.js", "Abish_Resume_Gen_AI.pdf", "blog", "rss.xml", "robots.txt"} <= names | {"Abish_Resume_Gen_AI.pdf"}
 
 

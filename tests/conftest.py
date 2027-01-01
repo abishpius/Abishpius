@@ -1,5 +1,9 @@
-import json
-import shutil
+import os
+import tempfile
+
+# Keep tests away from the real state folder. Must be set before automation is imported.
+os.environ["BLOG_STATE_DIR"] = tempfile.mkdtemp(prefix="blog-tests-")
+os.environ.pop("BLOG_AI_PROVIDER", None)
 
 import pytest
 

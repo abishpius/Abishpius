@@ -5,6 +5,7 @@ beautifulsoup4==4.15.0
 certifi==2026.11.20
 feedparser==6.0.14
 Jinja2==3.1.6
+jsonschema==4.26.0
 latex2mathml==3.81.1
 Markdown==3.11.5
 nh3==0.3.8

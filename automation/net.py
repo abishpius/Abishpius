@@ -17,13 +17,13 @@ from urllib.parse import urljoin, urlsplit
 import certifi
 import urllib3
 
-from .common import ROOT, host_matches, log, settings, source_config
+from .common import STATE, host_matches, log, settings, source_config
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (compatible; BlogResearchBot/1.0)",
     "Accept": "text/html,application/xhtml+xml,application/xml,application/json;q=0.9,*/*;q=0.5",
 }
-CACHE = ROOT / ".cache" / "http"
+CACHE = STATE / "cache" / "http"
 
 
 class FetchError(Exception):

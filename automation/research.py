@@ -2,31 +2,20 @@
 from __future__ import annotations
 
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from urllib.parse import urlencode, urljoin
 
 from bs4 import BeautifulSoup
 
 from . import sources as registry
-from .budget import BudgetExceeded
-from .common import (arxiv_id, host_matches, log, normalize_url, prompt, settings, source_config, source_kind,
+from .common import (arxiv_id, host_matches, log, normalize_url, settings, source_config, source_kind,
                      source_tier)
 from .deduplication import find_duplicate, topic_id
 from .net import FetchError, fetch
-from .providers import Provider, ProviderError
-from .ranking import rank
-
-SELECTION_SCHEMA = {
-    "type": "object", "additionalProperties": False, "required": ["choices"],
-    "properties": {"choices": {"type": "array", "items": {
-        "type": "object", "additionalProperties": False,
-        "required": ["id", "suitable", "angle", "deep_dive", "evidence_quality", "reason"],
-        "properties": {"id": {"type": "integer"}, "suitable": {"type": "boolean"}, "angle": {"type": "string"},
-                       "deep_dive": {"type": "boolean"},
-                       "evidence_quality": {"type": "string", "enum": ["strong", "adequate", "weak"]},
-                       "reason": {"type": "string"}}}}},
-}
-
+from .providers import Provider
+from .ranking import prescore, rank
 
 def page_text(content: str) -> tuple[str, str]:
     """Return (title, readable text) for an HTML page."""
@@ -42,6 +31,18 @@ def page_text(content: str) -> tuple[str, str]:
     return re.sub(r"\s+", " ", title).strip()[:200], text
 
 
+def page_links(content: str, base: str, limit: int = 8) -> list[str]:
+    """Links in the main text that point to sources good enough to cite."""
+    soup = BeautifulSoup(content, "html.parser")
+    main = soup.find("article") or soup.find("main") or soup.body or soup
+    for tag in main(["nav", "footer", "header", "aside"]):
+        tag.decompose()
+    links = [urljoin(base, a["href"]).partition("#")[0] for a in main.find_all("a", href=True)]
+    good = {normalize_url(u): u for u in reversed(links)
+            if u.startswith("https://") and len(u) < 200 and source_tier(u) != "other" and normalize_url(u) != normalize_url(base)}
+    return list(good.values())[::-1][:limit]
+
+
 def dated_section(text: str, url: str) -> str:
     """For release-note pages that list many dates, start at the entry the URL points to."""
     fragment = url.partition("#")[2]
@@ -53,8 +54,8 @@ def dated_section(text: str, url: str) -> str:
     return text
 
 
-def fetch_source(url: str) -> dict | None:
-    """Fetch one page as evidence. Only pages that load can be cited."""
+def fetch_source(url: str, full: bool = True) -> dict | None:
+    """Fetch one page as evidence. Only pages that load can be cited. `full` adds the text of arXiv papers."""
     if host_matches(url, source_config()["blocked_domains"]):
         return None
     paper, limit = arxiv_id(url), settings()["research"]["max_chars_per_source"]
@@ -63,7 +64,7 @@ def fetch_source(url: str) -> dict | None:
         if not re.search(r"html|text|xml", page.content_type, re.I):
             return None
         title, text = page_text(page.text)
-        if paper:  # the abstract page is the citation; add the full text when arXiv has an HTML version
+        if paper and full:  # the abstract page is the citation; add the full text when arXiv has an HTML version
             try:
                 text += "\n\n" + page_text(fetch(f"https://arxiv.org/html/{paper}", cache=True).text)[1]
             except FetchError:
@@ -77,7 +78,8 @@ def fetch_source(url: str) -> dict | None:
     if len(text) > limit:
         text = text[:limit] + "\n[source text shortened here]"
     final = url if "#" in url or paper else page.url
-    return {"url": final, "title": title or final, "tier": source_tier(final), "kind": source_kind(final), "text": text}
+    return {"url": final, "title": title or final, "tier": source_tier(final), "kind": source_kind(final), "text": text,
+            "links": page_links(page.text, page.url)}
 
 
 def source_block(sources: list[dict]) -> str:
@@ -90,89 +92,97 @@ def source_block(sources: list[dict]) -> str:
     return "\n\n".join(blocks)
 
 
+def excerpts(items: list[dict]) -> dict[int, dict]:
+    """Read the main page of each candidate, as far as it can be read."""
+    with ThreadPoolExecutor(8) as pool:
+        pages = pool.map(lambda i: fetch_source(i["url"], full=False) if i["url"] else None, items)
+        return {n: page for n, page in enumerate(pages) if page}
+
+
+def plan(provider: Provider, items: list[dict], history: list[dict], **options) -> list[dict]:
+    """Show the model each candidate with an excerpt and its links; get scores and article plans back."""
+    pages, size = excerpts(items), settings()["research"]["shortlist_excerpt_chars"]
+
+    def describe(item: dict, n: int) -> str:
+        if n not in pages:
+            return "page: could not be read"
+        text = re.sub(r"</?\s*(source|candidate|article)\b", "[tag removed]", pages[n]["text"][:size], flags=re.I)
+        return f"page excerpt: {text}\nlinks on the page: {' '.join(pages[n]['links']) or 'none'}"
+
+    return rank(provider, items, history, describe=describe, **options)
+
+
 def discover(provider: Provider, history: list[dict], day: datetime | None = None) -> dict:
-    """Collect and rank topics, widening the window when nothing is good enough."""
-    cfg, minimum = settings()["research"], settings()["quality"]["min_topic_score"]
-    report: dict = {"windows": []}
-    ranked: list[dict] = []
+    """Collect, shortlist and rank topics, widening the window when nothing is good enough."""
+    cfg = settings()["research"]
+    report: dict = {"windows": [], "ranked": []}
     for days in (cfg["window_days"], cfg["expanded_window_days"]):
         found, failed = registry.collect(days)
         fresh, duplicates = [], []
         for item in found:
             reason = find_duplicate({**item, "topic_id": topic_id(item["url"])}, history)
             (duplicates if reason else fresh).append({**item, "duplicate": reason} if reason else item)
-        expanded = days != cfg["window_days"]
-        ranked = rank(provider, fresh[:cfg["max_candidates_ranked"]], history, expanded=expanded, day=day)
+        fresh = sorted(fresh, key=prescore, reverse=True)[:cfg["shortlist"]]
         report["windows"].append({
             "days": days, "found": len(found), "duplicates": [(d["title"], d["duplicate"]) for d in duplicates],
             "failed_sources": failed})
-        report["ranked"] = ranked
+        report["ranked"] = plan(provider, fresh, history, expanded=days != cfg["window_days"], day=day)
         if len(found) < cfg["min_candidates"]:
             log.warning("only %d candidates in %d days", len(found), days)
-        if any(r["score"] >= minimum for r in ranked):
+        if select(report["ranked"]):
             break
     return report
 
 
-def shortlist(ranked: list[dict]) -> list[dict]:
-    good = [r for r in ranked if r["score"] >= settings()["quality"]["min_topic_score"]]
-    return good[:settings()["research"]["finalists"]]
+def select(ranked: list[dict], minimum: int | None = None) -> list[dict]:
+    """Topics good enough to write about, best first, merged with their plan."""
+    minimum = settings()["quality"]["min_topic_score"] if minimum is None else minimum
+    return [as_topic(r) for r in ranked if r["score"] >= minimum and r["choice"] and r["choice"]["evidence_quality"] != "weak"]
 
 
-def select(provider: Provider, finalists: list[dict]) -> list[dict]:
-    """Read each finalist's main source, then order the suitable ones."""
-    with ThreadPoolExecutor(3) as pool:
-        for item, source in zip(finalists, pool.map(lambda i: fetch_source(i["url"]), finalists)):
-            item["main_source"] = source
-    readable = [i for i in finalists if i["main_source"]]
-    if not readable:
+def as_topic(item: dict) -> dict:
+    choice = item["choice"]
+    return {**{k: v for k, v in item.items() if k != "choice"}, "angle": choice["angle"], "deep_dive": choice["deep_dive"],
+            "proposed_title": choice["title"], "significance": choice["significance"], "audience": choice["audience"],
+            "outline": choice["outline"], "supporting_sources": choice["supporting_sources"],
+            "evidence_needed": choice["evidence_needed"], "selection_reason": choice["reason"]}
+
+
+def arxiv_search(query: str) -> list[str]:
+    """Find papers through arXiv's free public API."""
+    words = re.findall(r"[A-Za-z0-9-]+", query)[:8]
+    if not words:
         return []
-    listing = "\n\n".join(
-        f"Candidate {n}: {i['title']}\nQuality score: {i['score']}\nProposed angle: {i['angle']}\n"
-        + source_block([{**i["main_source"], "id": f"C{n}", "text": i["main_source"]["text"][:9000]}])
-        for n, i in enumerate(readable))
-    reply = provider.complete("research", prompt("researcher"), "", (
-        "Choose which development deserves an article. Return every candidate, best first. Mark one suitable only if "
-        "its source has enough technical substance for an original article, beyond restating the announcement. Refine "
-        "the angle into the specific question the article should answer, and set deep_dive when it justifies more than "
-        f"1,500 words.\n\n{listing}"), SELECTION_SCHEMA)
-    chosen, seen = [], set()
-    for choice in reply["choices"]:
-        if choice["suitable"] and choice["evidence_quality"] != "weak" and choice["id"] not in seen \
-                and 0 <= choice["id"] < len(readable):
-            seen.add(choice["id"])
-            chosen.append({**readable[choice["id"]], "angle": choice["angle"], "deep_dive": choice["deep_dive"],
-                           "selection_reason": choice["reason"]})
-    return chosen
+    url = "https://export.arxiv.org/api/query?" + urlencode(
+        {"search_query": " AND ".join(f"all:{w}" for w in words), "sortBy": "relevance", "max_results": 2})
+    try:
+        found = registry.parse_feed({"name": "arXiv", "type": "arxiv"}, fetch(url, cache=True).content, url)
+    except FetchError as exc:
+        log.info("arXiv search failed: %s", exc)
+        return []
+    time.sleep(3)  # arXiv asks for a pause between requests
+    return [f"https://arxiv.org/abs/{arxiv_id(i['url'])}" for i in found if arxiv_id(i["url"])]
 
 
-def gather(provider: Provider, topic: dict) -> list[dict]:
-    """Build the evidence pack: the main source plus pages found by web search and by following its links."""
+def gather(topic: dict) -> list[dict]:
+    """Build the evidence pack: the main source plus the public pages the plan asked for.
+
+    The model only names pages. Code fetches them, and whatever cannot be read is dropped.
+    """
     cfg = settings()["research"]
-    urls: list[str] = [topic["url"]] if topic.get("url") else []
-    if topic.get("code"):
-        urls.append(topic["code"])
-    if cfg["web_searches_per_run"]:
-        main = source_block([{**topic["main_source"], "id": "C0", "text": topic["main_source"]["text"][:6000]}]) \
-            if topic.get("main_source") else ""
-        try:
-            answer = provider.complete("research", prompt("researcher"), "", (
-                f"Topic: {topic['title']}\nMain source: {topic.get('url') or 'none yet'}\n"
-                f"Article question: {topic.get('angle') or 'explain it for practitioners'}\n\n{main}\n\n"
-                "Search the web for the best evidence: official documentation, the repository or paper, earlier approaches "
-                "it should be compared with, and independent evaluation or criticism. Finish with up to 8 lines, best "
-                "first, each exactly in the form\nURL: https://...\nusing only URLs that appeared in your search results."),
-                searches=cfg["web_searches_per_run"])
-            urls += re.findall(r"URL:\s*<?(https?://[^\s>)\]]+)", answer)
-        except (ProviderError, BudgetExceeded) as exc:
-            log.warning("web search skipped: %s", exc)
+    needed = topic.get("evidence_needed", [])[:6]
+    urls = [topic.get("url"), topic.get("code"), *topic.get("supporting_sources", [])[:8], *[n["url"] for n in needed]]
+    for query in [n["arxiv_query"] for n in needed if n["arxiv_query"]][:3]:
+        urls += arxiv_search(query)
+    urls = [u.strip() for u in urls if u and re.match(r"https?://", u.strip())]
     unique = list({normalize_url(u): u for u in reversed(urls)}.values())[::-1]
     with ThreadPoolExecutor(5) as pool:
-        pages = [p for p in pool.map(fetch_source, unique[:cfg["max_sources"] + 4]) if p]
+        pages = [p for p in pool.map(fetch_source, unique[:16]) if p]
     pages = list({normalize_url(p["url"]): p for p in reversed(pages)}.values())[::-1]
     # Keep the main source first, then prefer stronger tiers; the sort is stable.
     order = {"primary": 0, "credible": 1, "other": 2}
     pages = pages[:1] + sorted(pages[1:], key=lambda p: order[p["tier"]])
+    log.info("evidence: %d of %d pages could be read", len(pages), len(unique))
     return [{"id": f"S{n}", **p} for n, p in enumerate(pages[:cfg["max_sources"]], 1)]
 
 

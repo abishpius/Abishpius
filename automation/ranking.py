@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime
 
 from .common import now_local, now_utc, prompt, settings, source_tier
@@ -10,24 +11,25 @@ from .providers import Provider
 # Judged by the model. Credibility and recency (10 points each) are computed below.
 JUDGED = {"significance": 20, "usefulness": 20, "relevance": 15, "novelty": 15, "audience": 10}
 
-SCHEMA = {
-    "type": "object", "additionalProperties": False, "required": ["candidates"],
-    "properties": {"candidates": {"type": "array", "items": {
-        "type": "object", "additionalProperties": False,
-        "required": ["id", *JUDGED, "category", "organizations", "applications", "has_implementation",
-                     "repeats_recent_article", "angle", "rationale"],
-        "properties": {
-            "id": {"type": "integer"},
-            **{name: {"type": "integer"} for name in JUDGED},
-            "category": {"type": "string", "enum": list(settings()["categories"])},
-            "organizations": {"type": "array", "items": {"type": "string"}},
-            "applications": {"type": "string"},
-            "has_implementation": {"type": "boolean"},
-            "repeats_recent_article": {"type": "boolean"},
-            "angle": {"type": "string"},
-            "rationale": {"type": "string"},
-        }}}},
-}
+TEXT, TEXTS = {"type": "string"}, {"type": "array", "items": {"type": "string"}}
+
+
+def _object(**properties) -> dict:
+    return {"type": "object", "additionalProperties": False, "required": list(properties), "properties": properties}
+
+
+SCHEMA = _object(
+    candidates={"type": "array", "items": _object(
+        id={"type": "integer"}, **{name: {"type": "integer"} for name in JUDGED},
+        category={"type": "string", "enum": list(settings()["categories"])},
+        repeats_recent_article={"type": "boolean"}, rationale=TEXT)},
+    choices={"type": "array", "items": _object(
+        id={"type": "integer"}, title=TEXT, significance=TEXT, audience=TEXT, angle=TEXT,
+        deep_dive={"type": "boolean"}, evidence_quality={"type": "string", "enum": ["strong", "adequate", "weak"]},
+        supporting_sources=TEXTS,
+        evidence_needed={"type": "array", "items": _object(need=TEXT, url=TEXT, arxiv_query=TEXT)},
+        outline=TEXTS, reason=TEXT)},
+)
 
 
 def recency_score(published: str | None, now: datetime | None = None) -> int:
@@ -61,23 +63,39 @@ def preference(category: str, theme: dict, history: list[dict]) -> float:
     return balance + (3 if category in theme["categories"] else 0)
 
 
+def prescore(item: dict, now: datetime | None = None) -> float:
+    """Cheap first pass that decides which candidates the model sees."""
+    text = f"{item['title']} {item['summary']}".lower()
+    focus = sum(term in text for term in settings()["research"]["focus_terms"])
+    return (credibility_score(item) + recency_score(item["published"], now)
+            + 3 * min(len(item.get("found_in", [])), 3) + 2 * min(focus, 4))
+
+
 def rank(provider: Provider, candidates: list[dict], history: list[dict], *, expanded: bool = False,
-         day: datetime | None = None) -> list[dict]:
-    """Return scored candidates, best first. `score` is the quality score; `order` adds preference."""
+         day: datetime | None = None, describe: Callable[[dict, int], str] = lambda item, n: "") -> list[dict]:
+    """Score candidates and plan the best ones in a single model call. Returns them best first.
+
+    `score` is the quality score; `order` adds preference. Planned topics carry a `choice`.
+    `describe(item, n)` supplies page text for the prompt.
+    """
     if not candidates:
         return []
     theme = theme_for(day or now_local())
     listing = "\n\n".join(
-        f"<candidate id=\"{i}\">\ntitle: {c['title']}\npublished: {c['published']}\nurl: {c['url']}\n"
-        f"found in: {', '.join(c.get('found_in', [c['source']]))}\nsummary: {c['summary'][:400]}\n</candidate>"
+        f"<candidate id=\"{i}\">\ntitle: {c['title']}\npublished: {c['published'] or 'unknown'}\nurl: {c['url'] or 'none'}\n"
+        f"found in: {', '.join(c.get('found_in', [c['source']]))}\nsummary: {c['summary'][:400]}\n{describe(c, i)}\n</candidate>"
         for i, c in enumerate(candidates))
-    recent = "\n".join(f"- {a['title']}" for a in history[-20:]) or "- none yet"
+    recent = "\n".join(f"- {a['date']}: {a['title']}" for a in history[-40:]) or "- none yet"
     task = (f"Today's editorial preference: {theme['theme']}. This must not change your scores.\n\n"
-            f"Recently published articles:\n{recent}\n\n")
+            f"Articles already published:\n{recent}\n\n")
     if expanded:
         task += ("No routine news item was strong enough, so the window is now 14 days. Also judge each candidate "
-                 "as the starting point for an original technical deep dive, and say so in `angle`.\n\n")
-    reply = provider.complete("ranking", prompt("topic_selector"), "", task + "Score every candidate.\n\n" + listing, SCHEMA)
+                 "as the starting point for an original technical deep dive.\n\n")
+    reply = provider.complete("research", prompt("topic_selector"), "",
+                              task + "Score every candidate and plan up to three choices.\n\n" + listing, SCHEMA)
+    plans: dict[int, dict] = {}
+    for plan in reply["choices"][:3]:
+        plans.setdefault(plan["id"], {k: v for k, v in plan.items() if k != "id"})
     ranked, seen = [], set()
     for row in reply["candidates"]:
         if not 0 <= row["id"] < len(candidates) or row["id"] in seen or row["repeats_recent_article"]:
@@ -86,9 +104,8 @@ def rank(provider: Provider, candidates: list[dict], history: list[dict], *, exp
         item = dict(candidates[row["id"]])
         scores = {k: max(0, min(cap, int(row[k]))) for k, cap in JUDGED.items()}
         scores["credibility"], scores["recency"] = credibility_score(item), recency_score(item["published"])
-        item.update(scores=scores, score=sum(scores.values()),
-                    **{k: row[k] for k in ("category", "organizations", "applications", "has_implementation",
-                                           "angle", "rationale")})
+        item.update(scores=scores, score=sum(scores.values()), category=row["category"], rationale=row["rationale"],
+                    choice=plans.get(row["id"]))
         item["order"] = round(item["score"] + preference(item["category"], theme, history), 1)
         ranked.append(item)
     return sorted(ranked, key=lambda i: (-i["order"], -i["score"], i["title"]))

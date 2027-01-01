@@ -1,16 +1,12 @@
 import argparse
 import json
-import os
-import shutil
-import subprocess
-import sys
 
 import pytest
 
 from automation import budget as budget_module
 from automation import mock, publisher
-from automation.budget import Budget, BudgetExceeded, commit_usage
-from automation.common import ROOT, settings
+from automation.budget import Budget, BudgetExceeded, PlanBudget, record_usage
+from automation.common import settings
 from automation.main import generate, main
 from automation.providers import ProviderError, get_provider
 from automation.reviewer import approved
@@ -55,7 +51,7 @@ def test_no_topic_means_no_article(budget):
 
 def test_previously_covered_topic_is_skipped(budget):
     past = {"id": "x", "title": "Earlier", "slug": "e", "date": "2020-01-01", "description": "", "primary_url": "https://arxiv.org/abs/2211.17192v2"}
-    result = run(budget, history=[past])
+    result = run(budget, history=[past], found=mock.candidates(1))
     assert result["status"] == "skipped"
 
 
@@ -63,19 +59,19 @@ def test_research_only_and_manual_topic(budget):
     result = run(budget, args=argparse.Namespace(topic="", research_only=True))
     assert result["status"] == "researched" and "writing" not in [r for r, _ in mock.run.provider.log]
     result = run(Budget(), args=argparse.Namespace(topic="Speculative decoding", research_only=False))
-    assert result["status"] == "ready" and "ranking" not in [r for r, _ in mock.run.provider.log]
+    assert result["status"] == "ready" and "research" in [r for r, _ in mock.run.provider.log]
 
 
 def test_malformed_model_output_is_retried_once(budget):
     with pytest.raises(ProviderError, match="valid JSON"):
-        run(budget, {"ranking": ["{not json"]})
+        run(budget, {"research": ["{not json"]})
     assert len(budget.calls) == 2  # both attempts are charged
 
 
 def test_cost_calculation(budget):
-    budget.record("writing", "claude-opus-5-6", input=1_000_000, output=100_000, searches=0)
-    budget.record("research", "claude-sonnet-5-6", cache_read=1_000_000, searches=2)
-    assert budget.spent == pytest.approx(4 + 2 + 0.10 + 0.02)
+    budget.record("writing", "claude-opus-5-6", input=1_000_000, output=100_000)
+    budget.record("research", "claude-sonnet-5-6", cache_read=1_000_000)
+    assert budget.spent == pytest.approx(4 + 2 + 0.10)
 
 
 def test_budget_limits():
@@ -102,23 +98,36 @@ def test_usage_is_recorded_once_per_run(tmp_path, monkeypatch):
     monkeypatch.setattr(budget_module, "USAGE", tmp_path / "usage.json")
     budget = Budget.load(tmp_path / "run.json")
     budget.record("writing", "claude-opus-5-6", output=50_000)
-    for _ in range(2):
-        commit_usage(tmp_path / "run.json", "r1")
-    commit_usage(tmp_path / "run.json", "r2")
+    for run_id in ("r1", "r1", "r2"):
+        record_usage(budget, run_id)
     month = next(iter(json.loads((tmp_path / "usage.json").read_text())["months"].values()))
-    assert month["cost_usd"] == 2.0 and Budget.load(None).month_spent == 2.0
+    assert month["cost_usd"] == 2.0 and Budget.load(None).month_spent == 2.0 and month["runs"]["r1"]["calls"] == 1
 
 
-def test_every_configured_model_has_a_price():
-    for roles in settings()["models"].values():
-        for role in roles.values():
+def test_plan_limits_replace_money(monkeypatch):
+    limits, budget = settings()["plan_limits"], PlanBudget()
+    budget.authorize("claude-opus-5-6", 90_000, 24_000)
+    budget.record("writing", "a-model-without-a-price", input=10, output=5)
+    assert budget.spent == 0 and budget.calls[0]["input_tokens"] == 10
+    with pytest.raises(BudgetExceeded, match="per-call"):
+        budget.authorize("claude-opus-5-6", 10_000_000, 10)
+    with pytest.raises(BudgetExceeded, match="call limit"):
+        PlanBudget(calls=[{}] * limits["max_calls_per_run"]).authorize("claude-opus-5-6", 10, 10)
+    budget.started -= limits["max_run_minutes"] * 60
+    with pytest.raises(BudgetExceeded, match="time limit"):
+        budget.authorize("claude-opus-5-6", 10, 10)
+
+
+def test_every_paid_model_has_a_price():
+    for provider in ("anthropic", "gemini"):
+        for role in settings()["models"][provider].values():
             assert role["model"] in settings()["pricing"]
 
 
-def test_missing_key_gives_instructions(monkeypatch, budget):
+def test_api_provider_without_a_key_stops(monkeypatch, budget):
+    monkeypatch.setitem(settings(), "provider", "anthropic")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    with pytest.raises(ProviderError, match="GitHub Actions secret"):
+    with pytest.raises(ProviderError, match="claude_cli, needs no key"):
         get_provider(budget)
 
 
@@ -131,68 +140,3 @@ def test_only_approved_paths_can_be_committed():
     assert publisher.unapproved(["blog/a/index.html", "data/usage.json", "index.html"]) == []
     bad = [".github/workflows/x.yml", "automation/main.py", "script.js", "index.html.bak", "assets/blog/blog.js"]
     assert publisher.unapproved(bad) == bad
-
-
-def git(folder, *args):
-    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=folder,
-                          check=True, capture_output=True, text=True).stdout
-
-
-@pytest.mark.skipif(bool(os.environ.get("BLOG_NESTED_TEST")), reason="already inside the publication test")
-def test_publication_end_to_end(tmp_path, bundle):
-    """Publish into a local remote: first run, a retry, a duplicate, a moved branch and a bad bundle."""
-    remote, work = tmp_path / "remote.git", tmp_path / "work"
-    ignore = shutil.ignore_patterns(".git", "out", "_site", ".cache", "__pycache__", ".pytest_cache", "venv", ".venv")
-    shutil.copytree(ROOT, work, ignore=ignore)
-    git(tmp_path, "init", "-q", "--bare", "-b", "master", str(remote))
-    git(work, "init", "-q", "-b", "master")
-    git(work, "add", "-A")
-    git(work, "commit", "-qm", "start")
-    git(work, "remote", "add", "origin", str(remote))
-    git(work, "push", "-q", "origin", "master")
-
-    out = work / "out"
-    out.mkdir()
-    bundle["topic"]["id"] = "e2e" + "0" * 9
-    call = {"role": "writing", "model": "claude-opus-5-6", "cost_usd": 0.5}
-    (out / "usage.json").write_text(json.dumps({"month": "2099-01", "cost_usd": 0.5, "calls": [call]}))
-    (out / "status.json").write_text('{"status": "ready"}')
-
-    def finalize(run_id):
-        (out / "bundle.json").write_text(json.dumps(bundle))
-        env = {**os.environ, "BLOG_NESTED_TEST": "1", "GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": run_id,
-               "GITHUB_OUTPUT": str(out / "gh"), "PYTHONPATH": str(work)}
-        env.pop("GITHUB_STEP_SUMMARY", None)
-        return subprocess.run([sys.executable, "-m", "automation.main", "--finalize", "--trigger", "schedule"],
-                              cwd=work, env=env, capture_output=True, text=True)
-
-    subjects = lambda: git(remote, "log", "--format=%s", "master").splitlines()
-    # Another commit lands on the branch first; publishing must build on it.
-    other = tmp_path / "other"
-    git(tmp_path, "clone", "-q", str(remote), str(other))
-    (other / "note.txt").write_text("hello")
-    git(other, "add", "-A")
-    git(other, "commit", "-qm", "unrelated change")
-    git(other, "push", "-q", "origin", "master")
-
-    first = finalize("1")
-    assert first.returncode == 0, first.stderr
-    assert subjects()[:2] == [f"blog: publish {bundle['article']['title']}", "unrelated change"]
-    files = git(remote, "ls-tree", "-r", "--name-only", "master").splitlines()
-    slug = "speculative-decoding-when-spare-compute-buys-lower-latency"
-    assert {f"blog/{slug}/index.html", f"assets/blog/covers/{slug}.png", "note.txt"} <= set(files)
-    assert slug in git(remote, "show", "master:index.html") and slug in git(remote, "show", "master:rss.xml")
-    assert "published=true" in (out / "gh").read_text()
-
-    count = len(subjects())
-    assert finalize("1").returncode == 0 and len(subjects()) == count  # same run retried
-    bundle["trigger"] = "manual"
-    duplicate = finalize("2")
-    assert duplicate.returncode == 1 and "duplicate" in duplicate.stderr
-    assert subjects()[0] == "blog: record automation usage"  # spending is still recorded
-    bundle["topic"].update(id="f" * 12, url="")
-    bundle["article"]["title"] = "An unrelated article about columnar storage"
-    bundle["article"]["body_markdown"] = bundle["body"] = "Too short"
-    assert finalize("3").returncode == 1
-    assert git(work, "status", "--porcelain").strip() == ""
-    assert sum(s.startswith("blog: publish") for s in subjects()) == 1

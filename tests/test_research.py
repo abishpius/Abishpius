@@ -2,11 +2,11 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from automation import mock, net, sources
+from automation import mock, net, research, sources
 from automation.common import normalize_url, source_config, source_tier
 from automation.net import BlockedURL, FetchError
-from automation.ranking import JUDGED, credibility_score, preference, rank, recency_score, theme_for
-from automation.research import dated_section, discover, enough_evidence, page_text, shortlist, source_block
+from automation.ranking import credibility_score, preference, prescore, rank, recency_score, theme_for
+from automation.research import dated_section, discover, enough_evidence, gather, page_links, page_text, select, source_block
 
 NOW = datetime(2027, 1, 6, 12, tzinfo=timezone.utc)
 SOURCE = {"name": "Example", "type": "feed", "url": "https://example.com/feed"}
@@ -111,12 +111,42 @@ def test_recency_and_credibility():
 
 
 def test_ranking_orders_and_clamps_scores(budget):
-    row = lambda i, v, **k: {"id": i, **dict.fromkeys(JUDGED, v), "category": "Cloud & MLOps", "organizations": [], "applications": "",
-                             "has_implementation": False, "repeats_recent_article": False, "angle": "", "rationale": "", **k}
-    reply = {"candidates": [row(1, 3), row(0, 999), row(2, 50, repeats_recent_article=True), row(99, 50), row(1, 50)]}
-    ranked = rank(mock.MockProvider(budget, {"ranking": [reply]}), mock.candidates(3), [])
+    reply = {"candidates": [mock.row(1, 3), mock.row(0, 999), mock.row(2, 50, repeats_recent_article=True), mock.row(99, 50), mock.row(1, 50)],
+             "choices": [mock.choice(0), mock.choice(0, title="second plan for the same topic"), mock.choice(2)]}
+    provider = mock.MockProvider(budget, {"research": [reply]})
+    ranked = rank(provider, mock.candidates(3), [], describe=lambda item, n: f"excerpt {n}")
     assert [r["url"] for r in ranked] == [c["url"] for c in mock.candidates(3)[:2]]
     assert ranked[0]["score"] == 100 and ranked[1]["score"] == 15 + 10 + 10
+    assert ranked[0]["choice"]["title"] != "second plan for the same topic" and ranked[1]["choice"] is None
+    assert "excerpt 2" in provider.log[0][1] and len(budget.calls) == 1
+
+
+def test_only_planned_topics_above_the_minimum_are_selected():
+    item = {"title": "t", "url": "u", "score": 75, "choice": mock.choice()}
+    chosen = select([item, {**item, "score": 74}, {**item, "choice": None}, {**item, "choice": mock.choice(evidence_quality="weak")}])
+    assert len(chosen) == 1 and chosen[0]["angle"] and chosen[0]["outline"] and chosen[0]["proposed_title"]
+
+
+def test_prescore_prefers_credible_recent_and_relevant_items():
+    item = {"title": "Faster LLM inference", "summary": "", "url": "https://pytorch.org/x", "published": NOW.isoformat(), "found_in": ["a", "b"]}
+    assert prescore(item, NOW) > prescore({**item, "title": "Team news"}, NOW) > prescore({**item, "title": "Team news", "url": "https://z.example/x"}, NOW)
+
+
+def test_gather_fetches_what_the_plan_asked_for(monkeypatch):
+    asked = []
+    monkeypatch.setattr(research, "arxiv_search", lambda q: [f"https://arxiv.org/abs/2211.17192?q={len(q)}"])
+    monkeypatch.setattr(research, "fetch_source", lambda url: asked.append(url) or mock.fake_source(url.partition("?")[0]))
+    topic = {"url": "https://docs.vllm.ai/en/latest/features/speculative_decoding/", "supporting_sources": ["https://missing.example/a", "file:///c:/secret"],
+             "evidence_needed": [{"need": "baseline", "url": "", "arxiv_query": "speculative decoding"}, {"need": "x", "url": "javascript:alert(1)", "arxiv_query": ""}]}
+    pack = gather(topic)
+    assert [s["id"] for s in pack] == ["S1", "S2"] and pack[0]["url"] == topic["url"]
+    assert len(asked) == 3 and all(u.startswith("https://") for u in asked)
+
+
+def test_page_links_keep_only_citable_sources():
+    html = ('<nav><a href="https://arxiv.org/abs/1">n</a></nav><article><a href="https://docs.vllm.ai/a#x">a</a><a href="https://docs.vllm.ai/a">a</a>'
+            '<a href="/self">s</a><a href="https://spam.example/">b</a><a href="http://169.254.169.254/">c</a></article>')
+    assert page_links(html, "https://openai.com/self") == ["https://docs.vllm.ai/a"]
 
 
 def test_preference_never_changes_the_quality_score():
@@ -127,18 +157,14 @@ def test_preference_never_changes_the_quality_score():
     assert preference("Data Science & ML", friday, history) > 0
 
 
-def test_window_expands_when_nothing_qualifies(budget):
+def test_window_expands_when_nothing_qualifies(budget, monkeypatch):
     weak = [{**c, "url": f"https://pytorch.org/blog/w{i}", "title": f"Weak {i}"} for i, c in enumerate(mock.candidates(3))]
     windows = []
-    row = {"category": "Cloud & MLOps", "organizations": [], "applications": "", "has_implementation": False,
-           "repeats_recent_article": False, "angle": "", "rationale": "", **dict.fromkeys(JUDGED, 2)}
-    provider = mock.MockProvider(budget, {"ranking": [{"candidates": [{"id": i, **row} for i in range(3)]}]})
-    original, sources.collect = sources.collect, lambda days, now=None: (windows.append(days), (weak, []))[1]
-    try:
-        report = discover(provider, [])
-    finally:
-        sources.collect = original
-    assert windows == [7, 14] and shortlist(report["ranked"]) == []
+    monkeypatch.setattr(sources, "collect", lambda days, now=None: (windows.append(days), (weak, []))[1])
+    monkeypatch.setattr(research, "fetch_source", mock.fake_source)
+    provider = mock.MockProvider(budget, {"research": [{"candidates": [mock.row(i, 2) for i in range(3)], "choices": [mock.choice()]}]})
+    report = discover(provider, [])
+    assert windows == [7, 14] and select(report["ranked"]) == []
     assert "14 days" in provider.log[-1][1]
 
 

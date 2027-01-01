@@ -5,6 +5,8 @@ import json
 import logging
 import os
 import re
+import subprocess
+import sys
 import unicodedata
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -19,10 +21,41 @@ CONFIG = ROOT / "automation" / "config"
 PROMPTS = ROOT / "automation" / "prompts"
 POSTS = ROOT / "content" / "posts"
 HISTORY = ROOT / "data" / "article_history.json"
-USAGE = ROOT / "data" / "usage.json"
-OUT = ROOT / "out"
+
+
+def _state_dir() -> Path:
+    """Operational files live outside the repository and are never committed."""
+    if chosen := os.environ.get("BLOG_STATE_DIR"):
+        return Path(chosen).resolve()
+    local = os.environ.get("LOCALAPPDATA")
+    return Path(local) / "AbishPiusBlog" if local else ROOT / ".cache" / "state"
+
+
+STATE = _state_dir()
+OUT = STATE / "drafts"
+USAGE = STATE / "usage.json"
+LOCAL_CONFIG = STATE / "config.json"
 
 log = logging.getLogger("blog")
+
+
+class ProviderError(Exception):
+    """An AI call failed. `kind` says what to do about it.
+
+    temporary: try again later. invalid: the answer was unusable. limit: the plan's usage limit
+    is reached. auth: sign in again. billing: the call could cost money, so nothing is generated.
+    """
+
+    def __init__(self, message: str, kind: str = "temporary"):
+        super().__init__(message)
+        self.kind = kind
+
+
+def run_quiet(command: list[str], **options) -> subprocess.CompletedProcess:
+    """subprocess.run with captured output and no console window on Windows."""
+    if sys.platform == "win32":
+        options.setdefault("creationflags", subprocess.CREATE_NO_WINDOW)
+    return subprocess.run(command, capture_output=True, **options)
 
 
 class JsonFormatter(logging.Formatter):
@@ -38,10 +71,16 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(entry, ensure_ascii=False)
 
 
-def setup_logging() -> None:
-    handler = logging.StreamHandler()
-    handler.setFormatter(JsonFormatter())
-    log.handlers = [handler]
+def setup_logging(to_file: bool = False) -> None:
+    """Log to the console if there is one, and optionally to a daily file in the state folder."""
+    handlers: list[logging.Handler] = [logging.StreamHandler()] if sys.stderr else []
+    if to_file:
+        folder = STATE / "logs"
+        folder.mkdir(parents=True, exist_ok=True)
+        handlers.append(logging.FileHandler(folder / f"{now_local():%Y-%m-%d}.log", encoding="utf-8"))
+    for handler in handlers:
+        handler.setFormatter(JsonFormatter())
+    log.handlers = handlers
     log.setLevel(logging.INFO)
     log.propagate = False
 

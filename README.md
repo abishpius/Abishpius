@@ -66,34 +66,53 @@ This personal website is a responsive static site showcasing my professional bac
 
 ## Automated Blog
 
-Three times a week (Monday, Wednesday and Friday at 7:00 PM Eastern) GitHub Actions researches recent AI and data science developments, writes an article, reviews it and publishes it to [the blog](https://abishpius.github.io/Abishpius/blog/). If nothing meets the quality bar, it publishes nothing and explains why in the run summary.
+On Monday, Wednesday and Friday at 7:00 PM Eastern, a scheduled task on my Windows laptop researches recent AI and data science developments, writes an article, reviews it and publishes it to [the blog](https://abishpius.github.io/Abishpius/blog/). If nothing meets the quality bar, or the laptop is off, nothing is published that evening.
 
-### One-time setup
+It uses the installed Claude Code program with its normal subscription sign-in. There are no API keys, search services or servers to pay for. GitHub only tests and deploys what is pushed.
 
-1. **Settings > Pages > Build and deployment > Source**: choose **GitHub Actions**. Deployment also worked with the older "Deploy from a branch" setting when this was set up, but then every push is deployed twice, and the branch build can finish last and replace the workflow's version.
-2. **Settings > Secrets and variables > Actions > Secrets > New repository secret**: add `ANTHROPIC_API_KEY` (or `GEMINI_API_KEY`, see [Change AI provider](#change-ai-provider)). Only the key for the selected provider is needed. Web search uses the same key. Also set a monthly spending limit in the provider's console, as a backstop that does not depend on this code.
-3. Try it: **Actions > Research and publish blog > Run workflow > Draft without publishing**. Read the summary and download the `blog-run` artifact to see the preview.
+### Setup
 
-Workflow permissions are declared in the workflow files, so the repository default can stay read-only. If an organization policy blocks write access for workflows, allow it under Settings > Actions > General. If you add branch protection to `master`, let GitHub Actions bypass it; otherwise the publish step fails and the live site stays as it was.
+Needs Windows, Python 3.12 or later, Git signed in to GitHub, and Claude Code signed in with a subscription. In PowerShell:
+
+```powershell
+.\scripts\setup.ps1              # private clone, Python packages, sign-in checks
+.\scripts\run-blog.ps1 -DryRun   # write a draft and preview it locally
+.\scripts\install-schedule.ps1   # turn on the schedule
+.\scripts\status.ps1
+```
+
+Two account settings cannot be changed by the scripts:
+
+1. **GitHub > Settings > Pages > Source**: choose **GitHub Actions**. With "Deploy from a branch", every push is deployed twice and the older method can finish last.
+2. **[Claude usage settings](https://claude.ai/settings/usage)**: keep usage credits (extra usage) **off**. Every run checks this and generates nothing if it is on.
+
+### Commands
+
+| Script | Purpose |
+|---|---|
+| `setup.ps1` | Prepare or repair the installation. Run it again when Python packages change |
+| `run-blog.ps1 -ResearchOnly` | Rank today's topics |
+| `run-blog.ps1 -DryRun` | Write a reviewed draft with a local preview |
+| `run-blog.ps1 -Publish` | Write and publish now, at any time of day. Still at most one article a day |
+| `run-blog.ps1 -DryRun -Topic "..."` | Use your own subject or URL. Skips the topic score, not the review |
+| `status.ps1` | Next run, last results, last failure, and whether Claude Code and Git are ready |
+| `pause-schedule.ps1`, `resume-schedule.ps1` | Turn scheduled runs off and on |
+| `install-schedule.ps1`, `uninstall-schedule.ps1` | Create or replace the task, or remove it |
+| `test-blog.ps1` | Run all tests. Makes no AI calls |
 
 ### Architecture
 
 ```mermaid
 flowchart TD
-    T[Schedule or manual run] --> G
-    subgraph G["generate job: read-only, holds the AI key"]
-      A[Collect from ~50 sources] --> B[Remove topics already covered]
-      B --> C[Score out of 100] --> D[Read the top 3 in depth]
-      D --> E[Gather evidence by web search] --> W[Write]
-      W --> K[Automatic checks and code sandbox]
-      K --> R[Independent review]
-      R -- "up to 2 revisions" --> W
-    end
-    G -- article bundle --> P
-    subgraph P["publish job: can write, no AI key"]
-      V[Validate again] --> S[Build site] --> Q[Run tests] --> M[Commit and push]
-    end
-    P --> L[deploy job: GitHub Pages] --> Z[Verify the live site]
+    T[Task Scheduler] --> P[Sync the private clone]
+    P --> A[Collect from ~50 sources] --> B[Remove topics already covered]
+    B --> C[Shortlist 30 and read their pages]
+    C --> D[Claude Code: score and plan] --> E[Python fetches the evidence]
+    E --> W[Claude Code: write] --> K[Automatic checks]
+    K --> R[Claude Code: independent review]
+    R -- "up to 2 revisions" --> W
+    R --> V[Validate, build, run tests] --> M[Commit and push]
+    M --> G[GitHub Actions: test and deploy] --> Z[Check the live article]
 ```
 
 | Path | Purpose |
@@ -102,119 +121,87 @@ flowchart TD
 | `blog/`, `assets/blog/covers/`, `rss.xml`, `sitemap.xml`, `robots.txt` | Generated. Do not edit by hand |
 | `index.html` | Normal page. Only the part between the `BLOG:START` and `BLOG:END` comments is generated |
 | `templates/`, `assets/blog/blog.css`, `assets/blog/blog.js` | Blog design |
-| `automation/config/` | Settings, models, budget and sources |
-| `automation/prompts/` | Instructions for each AI role |
+| `automation/config/` | Settings, models, limits and sources |
+| `automation/prompts/` | Instructions for each step |
 | `data/article_history.json` | Everything ever published, used to prevent repeats |
-| `data/usage.json` | Estimated spending by month |
+| `scripts/` | The commands above |
 | `tests/` | Run before every publication and deployment |
+
+Everything else stays on the laptop, in `%LOCALAPPDATA%\AbishPiusBlog`:
+
+| Item | Content |
+|---|---|
+| `repo`, `venv` | Private clone and Python environment. Do not work in this clone: runs stop if they find changes they did not make |
+| `drafts` | The latest run: `summary.md`, `draft.md` and `preview` |
+| `logs`, `failures` | Daily logs, and a report for each run without an article. Kept for 90 days |
+| `state.json`, `config.json`, `usage.json` | Last results, program paths, and AI calls by month |
 
 ### How it works
 
-**Research.** Sources in `sources.yaml` are RSS feeds, GitHub releases, arXiv, official pages and community sites. Community sites only help find topics. A source that fails is skipped and listed in the summary.
+**Schedule.** The task starts at 7:00, 7:30 and 8:00 PM. Once an article is published or a run reaches a final decision, the later starts do nothing. They only help after temporary problems, such as no network or a usage limit. Runs outside 7–10 PM Eastern publish nothing. The task runs only while you are signed in (a locked screen is fine), does not wake the laptop, does not catch up on missed evenings, and stores no password.
 
-**Selection.** An inexpensive model scores significance (20), usefulness (20), relevance (15), novelty (15) and audience interest (10). Code adds source credibility (10) and recency (10). Topics need 75. The editorial calendar and category balance only affect the order of topics that qualify. If none qualify, the window widens from 7 to 14 days.
+**Selection.** Code shortlists candidates by source credibility, recency, coverage and relevance. Claude then scores significance (20), usefulness (20), relevance (15), novelty (15) and audience interest (10). Code adds credibility (10) and recency (10). Topics need 75. The editorial calendar only affects the order of topics that qualify. If none qualify, the window widens from 7 to 14 days.
 
-**No repeats.** A topic is rejected if its URL, paper or product version was covered before, or if it closely resembles an article from the last 30 days. Re-running a workflow cannot publish twice.
+**Evidence.** Claude names the pages and arXiv searches it needs, and Python fetches them. Articles may cite only pages that were read in that run, with at least two credible sources including a primary one.
 
-**Writing and review.** Articles may cite only pages that were actually fetched in that run, with at least two credible sources including a primary one. Code then checks that:
+**No repeats.** A topic is rejected if its URL, paper or product version was covered before, or if it closely resembles an article from the last 30 days.
+
+**Checks and review.** Code checks that:
 
 - key claims carry quotations that really appear in the source
 - links, citations, length, code syntax and banned phrases are in order
 - there are no first-person experience claims
-- self-contained Python examples run in a container with no network or credentials, and the output shown is real
 
-A separate review call scores the article. Publishing needs 85 overall, 85 for accuracy, no unsupported claims and no material issues. After two failed revisions the article is dropped.
+A separate call then reviews the article. Publishing needs 85 overall, 85 for accuracy, no unsupported claims and no material issues. After two failed revisions the article is dropped. These checks reduce errors but cannot rule them out, so read new articles when you can.
 
-These checks reduce errors but cannot rule them out. The writer and reviewer are both AI models, so read new articles when you can.
+**Code examples** run in an isolated container if Docker is running and the image exists (`docker build -t blog-sandbox automation/sandbox`). Without Docker they are labelled "Syntax checked, not executed".
 
-**Security.** Web content is treated as untrusted. The models have no tools except the provider's web search, and return only structured text. The job that talks to them cannot write to the repository, and the job that writes has no AI key and commits only approved paths. HTML is sanitized, and requests to private network addresses are blocked.
+**Isolation.** Claude Code runs in an empty folder with no tools, project files, hooks, plugins or MCP servers. It does not receive API keys or Git credentials, and returns only structured text. Web content is treated as untrusted, HTML is sanitized, and requests to private network addresses are blocked. Publishing happens after all AI calls, commits only article files, and never forces a push.
 
-### Everyday tasks
+**Recovery.** If a push fails, the approved article is kept and tried again the same evening. If the push works but the website is slow, the next run checks again instead of writing a second article. Leftovers of an interrupted run are cleaned up automatically.
 
-**Publish now.** Actions > Research and publish blog > Run workflow:
+### Usage and cost
 
-| Mode | Result |
-|---|---|
-| Full research and publication | Same as a scheduled run |
-| Research only | Ranked topics in the summary |
-| Draft without publishing | Reviewed draft and preview in the `blog-run` artifact |
-| Publish a specific topic | Enter a subject or a URL. Skips ranking, but not review |
-| Rebuild the website | Redeploys the site |
-| Revalidate existing articles | Runs the tests and checks that source links still work |
+There is no separate bill. A normal run makes 4 to 8 calls that count against the same Claude plan limits as your own use, so a run can fail if the limit is used up, and a run leaves you less for the evening. Limits per run are under `plan_limits` in `settings.yaml`.
 
-**Pause.** Settings > Secrets and variables > Actions > **Variables**: create `BLOG_AUTOMATION` with the value `off`. Manual runs still work. Delete it to resume. To stop everything, use Actions > Research and publish blog > ... > Disable workflow.
+Anthropic can change how plans cover non-interactive use. Each run confirms the subscription sign-in and that extra usage billing is off, and stops otherwise.
+
+Paid API providers remain available but are never used automatically. To use one, set `BLOG_AI_PROVIDER` to `anthropic` or `gemini` and provide that provider's key as an environment variable. Spending is then limited by `budget` in `settings.yaml`.
+
+### Everyday changes
 
 **Correct an article.** Edit its file in `content/posts/`, add `updated: "YYYY-MM-DD"` to the front matter, run `python -m automation.build_site`, then commit and push everything.
 
 **Remove an article.** Set `status: withdrawn` in its front matter, rebuild, commit and push. Its history entry stays, so the topic is not written again.
 
-**Change the schedule.** Edit `cron` in `.github/workflows/publish-blog.yml`, and the matching check in `tests/test_site.py`. The `timezone` line handles daylight saving time. GitHub can start scheduled runs late when it is busy.
+**Change the schedule.** Edit the days and times in `scripts/install-schedule.ps1` and `publishing` in `settings.yaml`, push, and run `setup.ps1` and `install-schedule.ps1` again.
 
 **Change the writing style.** Edit `automation/prompts/writer.md`. Lengths and quality thresholds are in `settings.yaml`, and banned phrases are in `automation/validation.py`.
 
 **Change sources.** Edit `automation/config/sources.yaml`. Set `enabled: false` to pause a source. Add its domain to `primary_domains` or `credible_domains` if it may count as evidence.
 
-#### Change AI provider
+Changes take effect once they are pushed to `master`, because runs use the private clone.
 
-Create the Actions **variable** `BLOG_AI_PROVIDER` with the value `gemini` or `anthropic`, and add that provider's secret. Models for each role are in `settings.yaml`. A new model also needs a line under `pricing`, since calls that cannot be priced are refused. Update prices there when providers change them.
-
-### Run locally (Windows PowerShell)
-
-Needs Python 3.12 or later.
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r automation/requirements.txt
-
-python -m pytest                                              # all tests, no key needed
-python -m automation.main --dry-run --mock                    # sample article, no key or cost
-python -m automation.build_site                               # rebuild generated pages
-
-$env:ANTHROPIC_API_KEY = "your key"
-python -m automation.main --research-only
-python -m automation.main --dry-run
-python -m automation.main --topic "Specific topic" --dry-run
-python -m automation.main --publish                           # commits and pushes
-```
-
-Dry runs write to `out/`. To preview, run `python -m http.server 8000 -d out/preview` and open <http://localhost:8000/blog/>. Code examples are executed only if Docker is running and the image exists: `docker build -t blog-sandbox automation/sandbox`. Local dry runs do not add to `data/usage.json`.
-
-### Costs
-
-GitHub Actions and Pages are free for public repositories. With the default Anthropic models, these are **estimates from token counts and list prices, not measured bills**:
-
-| Step | Estimate |
-|---|--:|
-| Ranking (Haiku 5.5) | $0.01 |
-| Topic selection and web search (Sonnet 5.6) | $0.15 – $0.30 |
-| Writing (Opus 5.6) | $0.35 – $0.50 |
-| Review (Opus 5.6) | $0.20 – $0.30 |
-| Each revision, including another review | $0.40 – $0.70 |
-| **Typical run** | **$0.75 – $1.80** |
-| **Month (about 13 runs)** | **$10 – $20** |
-
-Calls stop before they could exceed $2.50 per run or $20 per month (`budget` in `settings.yaml`). If the monthly limit is reached, runs are skipped until the next month. Each run's summary shows its estimated cost.
+**Maintenance on GitHub.** Actions > Blog maintenance can redeploy the website or check that the sources of published articles still work.
 
 ### Troubleshooting
 
-| Symptom | Cause and fix |
-|---|---|
-| `ANTHROPIC_API_KEY is not set` | Add the secret (setup step 2) |
-| `The live site did not update`, or the deploy step fails | Set the Pages source to GitHub Actions (setup step 1), then run the workflow again |
-| Run succeeds without an article | Expected when nothing qualifies. The summary gives the reason |
-| `budget:` in the reason | A limit was reached. Raise it in `settings.yaml` or wait |
-| Articles are often rejected | Read the review notes in the summary before lowering thresholds |
-| `Generated files` or `outdated` test failure | Run `python -m automation.build_site` and commit the result |
-| `push failed` mentioning a protected branch | Let GitHub Actions bypass the protection rule |
-| Scheduled runs stopped | GitHub disables schedules after 60 days without repository activity. Re-enable the workflow in the Actions tab |
+Start with `status.ps1`, then the newest file in `failures` or `logs`.
 
-GitHub emails you when a scheduled run fails. A failure never changes the live site.
+| Message | What to do |
+|---|---|
+| `Claude Code is not signed in` or `sign-in is missing or expired` | Run `claude` in a terminal and sign in with your subscription |
+| `Claude usage limit reached` | Nothing. The next start or the next scheduled day tries again |
+| `Extra usage billing is turned on` | Turn usage credits off in the Claude usage settings |
+| `no topic reached the minimum quality score` | Expected on quiet days |
+| `did not pass checks and review` | Read the review notes in the report before lowering thresholds |
+| `unexpected changes` or `local commits that were not pushed` | Something was edited in the private clone. Move it elsewhere |
+| `Python packages are out of date` | Run `setup.ps1` |
+| `push failed` | Run `git push` in any clone to renew the GitHub sign-in |
+| `not online yet` | Look at the repository's Actions page. The article is not written twice |
 
 ### Good to know
 
-- This repository is public, so run summaries, `blog-run` artifacts (including rejected drafts) and `data/usage.json` can be viewed by others. API keys are never written to them.
 - Search engines read `robots.txt` only from the root of a domain, so the copy under `/Abishpius/` has no effect there. Submit `https://abishpius.github.io/Abishpius/sitemap.xml` in Google Search Console instead.
-- Claude Opus 5.6 requires 30-day data retention on the API account. Accounts with zero data retention need a different model.
 
 _Last updated: January 2027_

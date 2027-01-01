@@ -6,7 +6,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from automation.providers import AnthropicProvider, GeminiProvider, ProviderError
-from automation.writer import SCHEMA
+
+SCHEMA = {"type": "object", "additionalProperties": False, "required": ["ok"], "properties": {"ok": {}}}
 
 
 @pytest.fixture
@@ -35,8 +36,7 @@ def stub():
 
 
 def sse(text, stop="end_turn", model="claude-opus-5-6"):
-    usage = {"input_tokens": 1000, "output_tokens": 1, "cache_creation_input_tokens": 2000, "cache_read_input_tokens": 3000,
-             "server_tool_use": {"web_search_requests": 2, "web_fetch_requests": 0}}
+    usage = {"input_tokens": 1000, "output_tokens": 1, "cache_creation_input_tokens": 2000, "cache_read_input_tokens": 3000}
     events = [
         {"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant", "model": model, "content": [],
                                               "stop_reason": None, "stop_sequence": None, "usage": usage}},
@@ -65,15 +65,7 @@ def test_anthropic_structured_request(claude, stub, budget):
     assert body["messages"][0]["content"][0]["cache_control"] == {"type": "ephemeral"}
     call = budget.calls[0]
     assert (call["input_tokens"], call["output_tokens"], call["cache_read_tokens"]) == (1000, 500, 3000)
-    assert call["cost_usd"] == pytest.approx((1000 * 4 + 2000 * 5 + 3000 * 0.2 + 500 * 20) / 1e6 + 0.02)
-
-
-def test_anthropic_search_resumes_a_paused_turn(claude, stub, budget):
-    stub[2].extend([sse("URL: https://a.com\n", "pause_turn", "claude-sonnet-5-6"), sse("URL: https://b.com", model="claude-sonnet-5-6")])
-    text = claude.complete("research", "sys", "", "find", searches=4)
-    assert "a.com" in text and "b.com" in text and len(budget.calls) == 2
-    assert stub[1][0][2]["tools"] == [{"type": "web_search_20260318", "name": "web_search", "max_uses": 4}]
-    assert stub[1][1][2]["messages"][-1]["role"] == "assistant"
+    assert call["cost_usd"] == pytest.approx((1000 * 4 + 2000 * 5 + 3000 * 0.2 + 500 * 20) / 1e6)
 
 
 @pytest.mark.parametrize("stop", ["refusal", "max_tokens"])

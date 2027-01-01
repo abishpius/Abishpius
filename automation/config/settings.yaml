@@ -10,21 +10,32 @@ site:
   home_posts: 6
   archive_page_size: 9
 
-# anthropic or gemini. Only that provider's API key is needed.
-# The BLOG_AI_PROVIDER repository variable overrides this without a commit.
-provider: anthropic
+publishing:
+  remote: https://github.com/abishpius/Abishpius
+  branch: master
+  days: [0, 2, 4]            # Monday is 0
+  window: ["19:00", "22:00"] # scheduled runs may only publish between these times, in the site timezone
+  verify_minutes: 8
+
+# claude_cli uses the installed Claude Code program and its subscription sign-in, without any API key.
+# anthropic and gemini use paid API keys. They are used only when chosen here or with the
+# BLOG_AI_PROVIDER environment variable, never as a fallback.
+provider: claude_cli
+max_attempts_per_call: 2
 
 # One model per role. Cheap models triage; strong models write and review.
 # effort: low | medium | high (Gemini calls this the thinking level).
 models:
+  claude_cli: # do not use a Fable model here: it can bill usage credits
+    research: {model: claude-sonnet-5-6, effort: medium, max_output_tokens: 24000}
+    writing:  {model: claude-opus-5-6,   effort: medium, max_output_tokens: 32000}
+    review:   {model: claude-opus-5-6,   effort: medium, max_output_tokens: 24000}
   anthropic:
-    ranking:  {model: claude-haiku-5-5,  effort: low,    max_output_tokens: 16000}
-    research: {model: claude-sonnet-5-6, effort: low,    max_output_tokens: 8000}
+    research: {model: claude-sonnet-5-6, effort: medium, max_output_tokens: 24000}
     writing:  {model: claude-opus-5-6,   effort: medium, max_output_tokens: 24000}
     review:   {model: claude-opus-5-6,   effort: medium, max_output_tokens: 12000}
   gemini:
-    ranking:  {model: gemini-3.5-flash-lite, effort: low,    max_output_tokens: 16000}
-    research: {model: gemini-3.8-flash,      effort: low,    max_output_tokens: 8000}
+    research: {model: gemini-3.8-flash,      effort: medium, max_output_tokens: 24000}
     writing:  {model: gemini-4-carbon,       effort: medium, max_output_tokens: 24000}
     review:   {model: gemini-4-neon,         effort: medium, max_output_tokens: 12000}
 
@@ -40,8 +51,16 @@ pricing:
   gemini-4-neon:         {input: 3.00, output: 15.00, cache_write: 3.75,  cache_read: 0.15}
   gemini-3.8-flash:      {input: 1.50, output: 7.50,  cache_write: 1.50,  cache_read: 0.15}
   gemini-3.5-flash-lite: {input: 0.30, output: 2.50,  cache_write: 0.30,  cache_read: 0.03}
-search_cost_usd: {anthropic: 0.010, gemini: 0.014}
 
+# Limits for claude_cli. Calls count against the same plan limits as your own use of Claude.
+plan_limits:
+  max_calls_per_run: 10        # a normal run needs 4 to 8, including the sign-in check
+  max_input_tokens_per_call: 90000
+  call_timeout_minutes: 15
+  max_run_minutes: 45          # research, writing and review together
+  check_model: claude-haiku-5-5
+
+# Limits for the paid API providers.
 budget:
   max_cost_per_run_usd: 2.50
   max_cost_per_month_usd: 20.00
@@ -52,10 +71,12 @@ research:
   window_days: 7
   expanded_window_days: 14
   min_candidates: 20
-  max_candidates_ranked: 70
   max_per_source: 5
-  finalists: 3
-  web_searches_per_run: 4     # 0 turns model web search off
+  shortlist: 30               # candidates sent to the model, chosen by code
+  shortlist_excerpt_chars: 900
+  focus_terms: [llm, agent, inference, rag, retrieval, fine-tun, transformer, quantiz, benchmark, open-source, open source,
+                gpu, python, pytorch, vertex, gemini, mlops, pipeline, vision, diffusion, healthcare, medical, evaluation,
+                dataset, reasoning, embedding, attention, latency]
   max_sources: 6
   min_sources: 2
   max_chars_per_source: 18000

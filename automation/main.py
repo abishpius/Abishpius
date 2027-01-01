@@ -4,8 +4,11 @@
     python -m automation.main --dry-run
     python -m automation.main --topic "Specific topic" --dry-run
     python -m automation.main --publish
-    python -m automation.main --dry-run --mock        sample data, no API key or cost
+    python -m automation.main --dry-run --mock        sample data, no AI calls
     python -m automation.main --revalidate
+    python -m automation.main --status
+
+Results go to the drafts folder in %LOCALAPPDATA%\\AbishPiusBlog (or BLOG_STATE_DIR).
 """
 from __future__ import annotations
 
@@ -16,13 +19,13 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import build_site, publisher, sandbox_runner
-from .budget import Budget, BudgetExceeded
-from .common import OUT, log, now_local, settings, setup_logging, write_json, write_text
-from .deduplication import already_ran, find_duplicate, load_history, related_articles, topic_id
+from . import build_site, local, publisher, sandbox_runner
+from .budget import Budget, BudgetExceeded, PlanBudget, load_budget, record_usage
+from .common import OUT, ROOT, ProviderError, log, now_local, run_quiet, settings, setup_logging, slugify, write_json, write_text
+from .deduplication import find_duplicate, load_history, related_articles, topic_id
 from .net import FetchError, fetch
-from .providers import Provider, ProviderError, get_provider
-from .research import discover, enough_evidence, fetch_source, gather, select, shortlist
+from .providers import Provider, get_provider
+from .research import discover, enough_evidence, gather, plan, select
 from .reviewer import SCORES, approved, problems as review_problems, review
 from .validation import check_article, check_claims, split_fences, unsupported_quantities
 from .writer import write
@@ -82,34 +85,25 @@ def edit(provider: Provider, topic: dict, sources: list[dict], history: list[dic
 def generate(args, provider: Provider, history: list[dict]) -> dict:
     if args.topic:
         url = args.topic if re.match(r"https?://", args.topic) else ""
-        topic = {"title": args.topic, "url": url, "angle": "", "deep_dive": True, "score": None,
-                 "main_source": fetch_source(url) if url else None}
-        if url and not topic["main_source"]:
-            return {"status": "skipped", "reason": "the topic URL could not be read"}
-        if topic["main_source"]:
-            topic["title"] = topic["main_source"]["title"]
-        if reason := find_duplicate({**topic, "topic_id": topic_id(args.topic)}, history):
+        if reason := find_duplicate({"title": args.topic, "url": url, "topic_id": topic_id(args.topic)}, history):
             return {"status": "skipped", "reason": f"duplicate: {reason}"}
-        topics, report = [topic], {}
+        item = {"title": args.topic, "url": url, "published": None, "summary": "Topic requested by the editor.", "source": "manual"}
+        report = {"ranked": plan(provider, [item], history)}
+        topics = select(report["ranked"], minimum=0)
     else:
         report = discover(provider, history)
-        finalists = shortlist(report["ranked"])
-        if not finalists:
-            return {"status": "skipped", "reason": "no topic reached the minimum quality score", "research": report}
-        topics = select(provider, finalists)
-        if not topics:
-            return {"status": "skipped", "reason": "no finalist had enough technical evidence", "research": report}
-        if args.research_only:
-            return {"status": "researched", "research": report, "topic": topics[0]}
+        topics = select(report["ranked"])
+    if not topics:
+        return {"status": "skipped", "reason": "no topic reached the minimum quality score with enough evidence", "research": report}
+    if args.research_only:
+        return {"status": "researched", "research": report, "topic": topics[0]}
     for topic in topics:
-        sources = gather(provider, topic)
+        sources = gather(topic)
         if enough_evidence(sources):
             break
         log.info("not enough credible sources for %s", topic["title"])
     else:
         return {"status": "skipped", "reason": "not enough credible sources", "research": report}
-    if args.research_only:
-        return {"status": "researched", "research": report, "topic": topic, "sources": sources}
     return {**edit(provider, topic, sources, history), "research": report, "topic": topic, "sources": sources}
 
 
@@ -147,24 +141,22 @@ def summarize(result: dict, budget: Budget, mode: str) -> str:
     for window in research.get("windows", []):
         lines += ["", f"{window['days']}-day window: {window['found']} candidates, {len(window['duplicates'])} already covered. "
                   f"Sources that failed: {', '.join(window['failed_sources']) or 'none'}."]
-    limits = cfg["budget"]
-    lines += ["", "## Estimated cost", "", "| Step | Model | Input | Output | Cache read | Searches | USD |", "|---|---|--:|--:|--:|--:|--:|"]
+    lines += ["", "## AI usage", "", "| Step | Model | Input | Output | Cache read | USD |", "|---|---|--:|--:|--:|--:|"]
     lines += [f"| {c['role']} | {c['model']} | {c['input_tokens'] + c['cache_write_tokens']} | {c['output_tokens']} | "
-              f"{c['cache_read_tokens']} | {c['searches']} | {c['cost_usd']:.4f} |" for c in budget.calls]
-    lines += ["", f"This run: ${budget.spent:.2f} of ${limits['max_cost_per_run_usd']:.2f}. "
-              f"This month: ${budget.month_spent + budget.spent:.2f} of ${limits['max_cost_per_month_usd']:.2f}."]
+              f"{c['cache_read_tokens']} | {c['cost_usd']:.4f} |" for c in budget.calls]
+    if isinstance(budget, PlanBudget):
+        lines += ["", f"{len(budget.calls)} of {cfg['plan_limits']['max_calls_per_run']} allowed calls. They count against the "
+                  "Claude plan's usage limits and are not billed separately."]
+    else:
+        limits = cfg["budget"]
+        lines += ["", f"This run: ${budget.spent:.2f} of ${limits['max_cost_per_run_usd']:.2f}. "
+                  f"This month: ${budget.month_spent + budget.spent:.2f} of ${limits['max_cost_per_month_usd']:.2f}."]
     return "\n".join(lines) + "\n"
 
 
 def slim(result: dict) -> dict:
-    """Drop page text before writing results to an artifact."""
-    result = {k: v for k, v in result.items() if k != "sources"}
-    if result.get("topic"):
-        result["topic"] = {k: v for k, v in result["topic"].items() if k != "main_source"}
-    if result.get("research"):
-        result["research"] = {**result["research"], "ranked": [
-            {k: v for k, v in r.items() if k != "main_source"} for r in result["research"].get("ranked", [])]}
-    return result
+    """Drop page text before writing results to disk."""
+    return {**result, "sources": publisher.describe_sources(result.get("sources", []))}
 
 
 def save(result: dict, budget: Budget, args, out: Path) -> None:
@@ -175,7 +167,6 @@ def save(result: dict, budget: Budget, args, out: Path) -> None:
                   "topic": {"id": topic_id(topic.get("url") or topic["title"]), "title": topic["title"],
                             "url": topic.get("url") or "", "deep_dive": topic["deep_dive"]}}
         write_json(out / "bundle.json", bundle)
-        from .common import slugify
         meta, body = publisher.make_post(bundle, slugify(result["article"]["title"]))
         text = build_site.dump_post(meta, body)
         write_text(out / "draft.md", text)
@@ -186,17 +177,8 @@ def save(result: dict, budget: Budget, args, out: Path) -> None:
     mode = "research only" if args.research_only else "publish" if args.publish else "draft"
     summary = summarize(result, budget, mode)
     write_text(out / "summary.md", summary)
-    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(path, "a", encoding="utf-8") as handle:
-            handle.write(summary)
     # Written last: its presence means the other files are complete.
     write_json(out / "status.json", {"status": result["status"], "reason": result.get("reason")})
-
-
-def set_output(**values) -> None:
-    if path := os.environ.get("GITHUB_OUTPUT"):
-        with open(path, "a", encoding="utf-8") as handle:
-            handle.writelines(f"{k}={v}\n" for k, v in values.items())
 
 
 def revalidate() -> int:
@@ -226,12 +208,11 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--research-only", action="store_true", help="rank topics and stop")
-    mode.add_argument("--dry-run", action="store_true", help="write a reviewed draft and preview to out/")
-    mode.add_argument("--publish", action="store_true", help="generate, commit and push an article")
-    mode.add_argument("--finalize", action="store_true", help="commit a bundle already in out/ (used by GitHub Actions)")
+    mode.add_argument("--dry-run", action="store_true", help="write a reviewed draft and preview, publish nothing")
+    mode.add_argument("--publish", action="store_true", help="generate, commit, push and verify an article")
     mode.add_argument("--revalidate", action="store_true", help="check published articles")
+    mode.add_argument("--status", action="store_true", help="show the state of the automation")
     parser.add_argument("--topic", help="write about this subject or URL instead of searching for news")
-    parser.add_argument("--usage-only", action="store_true", help="with --finalize: record spending, publish nothing")
     parser.add_argument("--mock", action="store_true", help="use sample data instead of the network and AI provider")
     parser.add_argument("--trigger", default="manual", choices=["manual", "schedule"])
     args = parser.parse_args(argv)
@@ -241,49 +222,49 @@ def parse_args(argv=None):
     return args
 
 
-def main(argv=None, out: Path = OUT) -> int:
-    args = parse_args(argv)
-    setup_logging()
-    run_id = os.environ.get("GITHUB_RUN_ID") or f"local-{now_local():%Y%m%d%H%M%S}"
+def create(args, out: Path, run_id: str) -> dict:
+    """Research and write one article, and save everything about the attempt in `out`."""
+    for name in ("status.json", "bundle.json", "draft.md", "usage.json", "summary.md"):  # never reuse an earlier run's result
+        (out / name).unlink(missing_ok=True)
+    budget = load_budget(out / "usage.json")
     try:
-        if args.revalidate:
-            return revalidate()
-        if args.finalize:
-            post = publisher.finalize(out, run_id, publish=not args.usage_only)
-            set_output(published=str(bool(post)).lower(), slug=post["slug"] if post else "")
-            log.info("published %s", post["slug"]) if post else log.info("no article published")
-            return 0
-
-        if args.publish and (dirty := publisher.changed_paths()):
-            raise publisher.PublishError(f"commit or stash local changes first: {dirty[:5]}")
-        for name in ("status.json", "bundle.json", "draft.md", "usage.json"):  # never reuse an earlier run's result
-            (out / name).unlink(missing_ok=True)
-        history = load_history()
-        budget = Budget.load(out / "usage.json")
-        if reason := already_ran(history, run_id, args.trigger == "schedule"):
-            result = {"status": "skipped", "reason": reason}
+        if args.mock:
+            from . import mock
+            result = mock.run(lambda provider: generate(args, provider, load_history()), budget)
         else:
-            try:
-                if args.mock:
-                    from . import mock
-                    result = mock.run(lambda provider: generate(args, provider, history), budget)
-                else:
-                    result = generate(args, get_provider(budget), history)
-            except BudgetExceeded as exc:
-                result = {"status": "skipped", "reason": f"budget: {exc}"}
-        save(result, budget, args, out)
-        set_output(status=result["status"])
-        log.info("finished: %s %s", result["status"], result.get("reason") or "")
-        if result["status"] in ("skipped", "rejected") and publisher.in_ci():
-            print(f"::warning title=No article::{result['status']}: {' '.join(str(result.get('reason')).split())[:300]}")
-        if args.publish:
-            post = publisher.finalize(out, run_id, publish=True)
-            print(f"Published {post['slug']}" if post else "Nothing was published.")
+            result = generate(args, get_provider(budget), load_history())
+    except BudgetExceeded as exc:
+        result = {"status": "skipped", "reason": f"budget: {exc}"}
+    finally:
+        if not args.mock:
+            record_usage(budget, run_id)
+    save(result, budget, args, out)
+    log.info("finished: %s %s", result["status"], result.get("reason") or "")
+    return result
+
+
+def main(argv=None, out: Path = OUT) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    args = parse_args(argv)
+    if args.status:
+        return local.print_status()
+    setup_logging(to_file=not args.revalidate)
+    if args.revalidate:
+        return revalidate()
+    run_id = f"{now_local():%Y%m%d-%H%M%S}"
+    try:
+        with local.lock():
+            if args.publish:
+                return local.publish_run(lambda: create(args, out, run_id), out, run_id, scheduled=args.trigger == "schedule")
+            create(args, out, run_id)
+            return 0
+    except local.Busy:
+        log.warning("another run is in progress; nothing was started")
         return 0
+    except local.CodeUpdated:  # start again so that new code is not mixed with old
+        return run_quiet([sys.executable, "-m", "automation.main", *argv], cwd=ROOT, env={**os.environ, "BLOG_RESTARTED": "1"}).returncode
     except (ProviderError, publisher.PublishError) as exc:
         log.error("%s", exc)
-        if publisher.in_ci():
-            print(f"::error title=Blog pipeline::{' '.join(str(exc).split())[:500]}")
         return 1
 
 

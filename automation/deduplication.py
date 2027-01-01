@@ -83,15 +83,10 @@ def related_articles(item: dict, history: list[dict], limit: int = 3) -> list[di
     return [p for s, p in sorted(scored, key=lambda x: -x[0])[:limit] if s >= minimum]
 
 
-def already_ran(history: list[dict], run_id: str | None, scheduled: bool, today: date | None = None) -> str | None:
-    """Stop a retried or repeated run from publishing a second article."""
+def already_published(history: list[dict], today: date | None = None) -> str | None:
+    """At most one article per day, however it was started."""
     day = (today or now_local().date()).isoformat()
-    for past in history:
-        if run_id and past.get("run_id") == run_id:
-            return f"run {run_id} already published '{past['title']}'"
-        if scheduled and past.get("trigger") == "schedule" and past["date"] == day:
-            return f"a scheduled article was already published today: '{past['title']}'"
-    return None
+    return next((f"an article was already published today: '{p['title']}'" for p in history if p["date"] == day), None)
 
 
 def add_to_history(entry: dict) -> None:

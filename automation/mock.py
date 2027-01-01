@@ -86,29 +86,32 @@ class MockProvider(Provider):
             **(responses or {})}
         self.log: list[tuple[str, str]] = []
 
-    def _call(self, role, cfg, system, context, task, schema, searches) -> str:
+    def _call(self, role, cfg, system, context, task, schema) -> str:
         self.log.append((role, task))
-        self.budget.record(role, cfg["model"], input=(len(system) + len(context) + len(task)) // 4, output=1500, searches=searches)
+        self.budget.record(role, cfg["model"], input=(len(system) + len(context) + len(task)) // 4, output=1500)
         if role in self.responses:
             queue = self.responses[role]
             reply = queue.pop(0) if len(queue) > 1 else queue[0]
-        elif role == "ranking":
-            ids = range(task.count("<candidate id="))
-            reply = {"candidates": [{
-                "id": i, **{k: (cap - 2 if i == 0 else 4) for k, cap in JUDGED.items()}, "category": "Generative AI & LLMs",
-                "organizations": ["Example"], "applications": "LLM serving", "has_implementation": True,
-                "repeats_recent_article": False, "angle": "When does speculative decoding pay off?",
-                "rationale": "Sample rationale"} for i in ids]}
-        elif schema:
-            reply = {"choices": [{"id": 0, "suitable": True, "angle": "When does speculative decoding pay off?", "deep_dive": False,
-                                  "evidence_quality": "strong", "reason": "Clear mechanism and practical trade-offs"}]}
         else:
-            return "".join(f"URL: {url}\n" for url in PAGES)
+            ids = range(task.count("<candidate id="))
+            reply = {"candidates": [row(i, **{k: cap - 2 for k, cap in JUDGED.items()} if i == 0 else {}) for i in ids], "choices": [choice()]}
         return reply if isinstance(reply, str) else json.dumps(reply)
 
 
-def fake_source(url: str) -> dict | None:
-    return {"url": url, "tier": "primary", **PAGES[url]} if url in PAGES else None
+def row(number: int, score: int = 4, **changes) -> dict:
+    return {"id": number, **dict.fromkeys(JUDGED, score), "category": "Generative AI & LLMs", "repeats_recent_article": False,
+            "rationale": "Sample rationale", **changes}
+
+
+def choice(number: int = 0, **changes) -> dict:
+    return {"id": number, "title": "When speculative decoding pays off", "significance": "Cuts latency without changing outputs.",
+            "audience": "Engineers who serve language models", "angle": "When does speculative decoding pay off?", "deep_dive": False,
+            "evidence_quality": "strong", "supporting_sources": list(PAGES), "evidence_needed": [],
+            "outline": ["Mechanism", "Capacity estimate", "When it backfires"], "reason": "Clear mechanism and trade-offs", **changes}
+
+
+def fake_source(url: str, full: bool = True) -> dict | None:
+    return {"url": url, "tier": "primary", "links": [], **PAGES[url]} if url in PAGES else None
 
 
 def run(pipeline, budget, responses: dict | None = None, found: list[dict] | None = None):
@@ -116,7 +119,7 @@ def run(pipeline, budget, responses: dict | None = None, found: list[dict] | Non
     provider = MockProvider(budget, responses)
     items = candidates() if found is None else found
     with patch("automation.sources.collect", lambda days, now=None: (items, [])), \
-            patch("automation.research.fetch_source", fake_source), patch("automation.main.fetch_source", fake_source):
+            patch("automation.research.fetch_source", fake_source):
         result = pipeline(provider)
     run.provider = provider
     return result

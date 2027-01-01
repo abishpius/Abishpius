@@ -6,7 +6,7 @@ import json
 from .common import prompt, settings
 from .providers import Provider
 from .research import source_block
-from .writer import STRINGS, TEXT, _object
+from .ranking import TEXT, TEXTS as STRINGS, _object
 
 SCORES = ("accuracy", "depth", "readability", "originality", "sources")
 SCHEMA = _object(

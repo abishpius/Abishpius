@@ -4,7 +4,7 @@ from datetime import date
 import pytest
 
 from automation import mock, sandbox_runner
-from automation.deduplication import already_ran, find_duplicate, related_articles, similarity, topic_id, versions
+from automation.deduplication import already_published, find_duplicate, related_articles, similarity, topic_id, versions
 from automation.main import run_examples
 from automation.render import render_markdown
 from automation.validation import check_article, check_claims, unsupported_quantities, word_count
@@ -43,10 +43,9 @@ def test_related_articles_and_helpers():
     assert topic_id("https://a.com/x?utm_source=q") == topic_id("http://www.a.com/x/")
 
 
-def test_retries_and_second_scheduled_runs_are_stopped():
-    assert already_ran([PAST], "77", False, TODAY)
-    assert already_ran([PAST], "78", True, date(2027, 1, 10))
-    assert not already_ran([PAST], "78", False, date(2027, 1, 10)) and not already_ran([PAST], "78", True, TODAY)
+def test_one_article_per_day():
+    assert already_published([PAST], date(2027, 1, 10)) and not already_published([PAST], date(2027, 1, 11))
+
 
 
 def test_sample_article_is_valid(evidence):
