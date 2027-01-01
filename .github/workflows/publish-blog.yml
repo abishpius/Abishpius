@@ -1,6 +1,6 @@
 name: Blog maintenance
 
-# Articles are researched and published from a local computer (see README). A push to master
+# Articles are researched and published from a local computer (see docs/website.md). A push to master
 # starts deploy-pages.yml. This workflow only holds manual maintenance and needs no secrets.
 on:
   workflow_dispatch:

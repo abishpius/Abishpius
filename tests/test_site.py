@@ -56,7 +56,7 @@ def test_repository_site_is_current_and_linked(tmp_path):
 
 def test_private_files_are_not_deployed(site):
     names = {p.name for p in site[0].iterdir()}
-    assert not names & {"automation", "data", "tests", "templates", "content", "scripts", "README.md", ".github", ".git", "out"}
+    assert not names & {"automation", "data", "tests", "templates", "content", "scripts", "docs", "README.md", ".github", ".git", "out"}
     assert {"index.html", "style.css", "script.js", "Abish_Resume_Gen_AI.pdf", "blog", "rss.xml", "robots.txt"} <= names | {"Abish_Resume_Gen_AI.pdf"}
 
 
@@ -74,7 +74,7 @@ def test_article_page_metadata(site):
     assert soup.select_one(".post-nav [rel=prev]")["href"].endswith("sample-0/")
     assert soup.select_one(".post-nav [rel=next]")["href"].endswith("sample-2/")
     assert len(soup.select(".related .blog-card")) == 2 and len(soup.select(".references li")) == 2
-    assert "AI assistance" in soup.text and soup.select_one("#copy-url") and soup.select_one(".toc")
+    assert "Found an error?" in soup.text and "AI assistance" not in soup.text and soup.select_one("#copy-url") and soup.select_one(".toc")
     assert "<b>" not in page  # titles are escaped
 
 
