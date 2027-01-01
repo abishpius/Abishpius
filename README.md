@@ -28,7 +28,7 @@ Data Scientist and AI/ML Engineer working on generative AI, agentic systems, com
 **AI/ML & Agents**: ADK, CrewAI, LangChain, Prompt Engineering, PyTorch, TensorFlow, OpenCV
 **Cloud & Data**: GCP, AWS, Azure, Spark, SQL, Kedro
 **Languages & Tools**: Python, R, Bash, Docker, Git
-**Certifications**: AWS Certified Machine Learning - Specialty (Feb 2026 – Feb 2029), Google Professional Machine Learning Engineer (Apr 2024 – Apr 2026)
+**Certifications**: AWS Certified Machine Learning - Specialty (Feb 2026 – Feb 2029), Google Professional Machine Learning Engineer (Apr 2024 – May 2028)
 
 ### Publications & Content
 
