@@ -1,6 +1,6 @@
 # Abish Pius - Personal Website
 
-[Access Here](https://abishpius.github.io/Abishpius/) | [Donate on Ko-fi](https://ko-fi.com/abishpius)
+[Access Here](https://abishpius.github.io/Abishpius/) | [Tips & Donations](https://ko-fi.com/abishpius)
 
 ## About Me
 
