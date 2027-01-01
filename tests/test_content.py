@@ -145,10 +145,11 @@ def test_writer_cannot_forge_execution_results():
 
 
 @pytest.mark.skipif(not sandbox_runner.available(), reason="sandbox image not built")
-def test_sandbox_isolation():
+def test_sandbox_isolation(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "canary-secret")
     ok, output = sandbox_runner.run_python(
-        "import os, socket\nprint(sorted(k for k in os.environ if 'KEY' in k or 'TOKEN' in k), os.getuid())\n"
+        "import os, socket\nprint('canary-secret' in str(os.environ), os.getuid())\n"
         "try:\n    socket.create_connection(('1.1.1.1', 443), 3); print('online')\nexcept OSError: print('offline')\n"
         "try:\n    open('/x', 'w'); print('writable')\nexcept OSError: print('readonly')")
-    assert ok and output.splitlines() == ["[] 65534", "offline", "readonly"]
+    assert ok and output.splitlines() == ["False 65534", "offline", "readonly"]
     assert sandbox_runner.run_python("while True: pass", timeout=5)[0] is False

@@ -31,7 +31,12 @@ jobs:
         if: github.event_name == 'push'
         run: docker build -q -t blog-sandbox automation/sandbox
       - name: Test
-        run: python -m pytest -q
+        shell: bash # enables pipefail
+        run: |
+          python -m pytest -q | tee pytest.log || {
+            grep -E '^(FAILED|ERROR|E  )' pytest.log | head -8 | sed 's/^/::error title=Test failure::/'
+            exit 1
+          }
       - name: Build
         id: site
         run: |
