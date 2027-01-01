@@ -1,6 +1,6 @@
 {% from "_cards.html" import card %}
             {% if posts %}
-            <div class="blog-grid">
+            <div class="blog-front">
                 {% for post in posts %}
                 {{ card(post, "") }}
                 {% endfor %}

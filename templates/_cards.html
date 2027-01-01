@@ -1,17 +1,11 @@
 {% macro card(post, root) -%}
 <article class="blog-card" data-category="{{ post.category }}" data-tags="{{ post.tags | join('|') }}" data-search="{{ (post.title ~ ' ' ~ post.description) | lower }}">
-    <a class="blog-image" href="{{ root }}blog/{{ post.slug }}/" tabindex="-1" aria-hidden="true">
-        <img src="{{ root }}{{ post.cover_image }}" alt="" width="1200" height="630" loading="lazy">
-    </a>
+    <img class="blog-image" src="{{ root }}{{ post.cover_image }}" alt="" width="1200" height="630" loading="lazy">
     <div class="blog-content">
         <span class="blog-category">{{ post.category }}</span>
-        <h3>{{ post.title }}</h3>
-        <p>{{ post.description }}</p>
-        <div class="blog-meta">
-            <time class="date" datetime="{{ post.date }}">{{ post.date_text }}</time>
-            <span class="read-time">{{ post.reading_time }} min read</span>
-        </div>
-        <a href="{{ root }}blog/{{ post.slug }}/" class="read-more" aria-label="Read article: {{ post.title }}">Read Article</a>
+        <h3><a href="{{ root }}blog/{{ post.slug }}/">{{ post.title }}</a></h3>
+        <p class="blog-summary">{{ post.description }}</p>
+        <p class="blog-meta"><time datetime="{{ post.date }}">{{ post.date_text }}</time><span>{{ post.reading_time }} min read</span></p>
     </div>
 </article>
 {%- endmacro %}

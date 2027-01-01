@@ -1,4 +1,5 @@
 import re
+import xml.etree.ElementTree as ET
 from datetime import date
 
 import pytest
@@ -108,11 +109,10 @@ def test_html_is_sanitized(attack):
         assert not re.search(r"\son\w+\s*=|(javascript|data):", tag, re.I)
 
 
-def test_covers_are_deterministic_and_escaped(tmp_path):
+def test_covers_are_deterministic_and_valid(tmp_path):
     for category in ICONS:
-        assert cover_svg("a", "T", category) == cover_svg("a", "T", category) != cover_svg("b", "T", category)
-    svg = cover_svg("a", "<script>&\"", "Cloud & MLOps")
-    assert "<script" not in svg
+        assert cover_svg("a", category) == cover_svg("a", category) != cover_svg("b", category)
+        ET.fromstring(cover_svg("a", category))
     write_covers(tmp_path, "a", "A fairly long title that needs to wrap over lines", "Cloud & MLOps")
     assert (tmp_path / "a.png").read_bytes().startswith(b"\x89PNG")
 

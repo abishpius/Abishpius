@@ -12,6 +12,7 @@ import re
 import shutil
 import sys
 import tempfile
+from collections import Counter
 from datetime import date, datetime
 from email.utils import format_datetime
 from pathlib import Path
@@ -77,6 +78,12 @@ def related_posts(post: dict, posts: list[dict]) -> list[dict]:
         return 2 * len(set(post["tags"]) & set(other["tags"])) + (other["category"] == post["category"])
     others = [p for p in posts if p["slug"] != post["slug"] and score(p)]
     return sorted(others, key=score, reverse=True)[:3]
+
+
+def common_tags(posts: list[dict], limit: int = 25) -> list[str]:
+    """The most used tags in alphabetical order, so the filter stays short as the blog grows."""
+    counts = Counter(t for p in posts for t in p["tags"])
+    return sorted((t for t, _ in counts.most_common(limit)), key=str.lower)
 
 
 def json_ld(post: dict) -> Markup:
@@ -146,7 +153,7 @@ def build(out: Path = ROOT, posts: list[dict] | None = None) -> list[dict]:
             related=related_posts(post, posts))
     archive = env.get_template("archive.html").render(
         site=site, root="../", posts=posts, categories=sorted({p["category"] for p in posts}),
-        tags=sorted({t for p in posts for t in p["tags"]}, key=str.lower))
+        tags=common_tags(posts))
     home = (ROOT / "index.html").read_text(encoding="utf-8")
     if home.count(START) != 1 or home.count(END) != 1:
         raise ValueError("index.html must contain the blog markers exactly once")

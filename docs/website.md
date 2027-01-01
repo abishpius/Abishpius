@@ -8,18 +8,19 @@ This personal website is a responsive static site showcasing my professional bac
 
 - **Frontend**: HTML5, CSS3, JavaScript (Vanilla)
 - **Styling**: Custom CSS with CSS Grid and Flexbox
+- **Type**: Schibsted Grotesk (Google Fonts)
 - **Icons**: Font Awesome 6.4.0
 - **Design**: Mobile-first responsive design
 - **Color Scheme**: Purple (#6f42c1) and Gold (#ffc107) - my high school alma mater colors
 
 ### Features
 
-- 🎨 **Modern Design**: Clean, professional layout with smooth animations
+- 🎨 **Design**: Flat purple and gold, with a neuron that branches into a network around the portrait (`assets/neuron.svg`)
 - 📱 **Fully Responsive**: Optimized for desktop, tablet, and mobile devices
 - 🎯 **Interactive Navigation**: Smooth scrolling with active section highlighting
-- ✨ **Animations**: Intersection Observer API for scroll-triggered animations
+- 🌗 **Light and Dark Themes**: Follows the system setting until a visitor chooses
 - 📧 **Contact Form**: Functional contact form with mailto integration
-- 📝 **Native Blog**: Searchable archive, RSS feed and article pages generated from Markdown
+- 📝 **Native Blog**: The home page shows the newest article and up to five more; everything else is in a searchable, paginated archive. Each article gets its own generated artwork, RSS feed and article pages generated from Markdown
 - 🎭 **Easter Egg**: Secret code activation for rainbow animation
 
 ---

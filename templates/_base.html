@@ -6,7 +6,10 @@
     <title>{% block title %}{% endblock %}</title>
     {% block meta %}{% endblock %}
     <link rel="alternate" type="application/rss+xml" title="{{ site.blog_title }}" href="{{ root }}rss.xml">
-    <script>if (localStorage.getItem("theme") === "dark") document.documentElement.setAttribute("data-theme", "dark");</script>
+    <script>document.documentElement.dataset.theme = localStorage.getItem("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:ital,wght@0,400..900;1,400..900&display=swap" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
     <link href="{{ root }}style.css" rel="stylesheet">
     <link href="{{ root }}assets/blog/blog.css" rel="stylesheet">
@@ -15,33 +18,25 @@
     <a class="skip-link" href="#main">Skip to content</a>
     <nav class="navbar" aria-label="Main">
         <div class="nav-container">
-            <div class="nav-brand"><h2><a href="{{ root }}">Abish Pius</a></h2></div>
+            <a class="nav-brand" href="{{ root }}">Abish Pius</a>
             <div class="nav-menu" id="nav-menu">
-                <a href="{{ root }}#home" class="nav-link">Home</a>
+                <a href="{{ root }}#projects" class="nav-link">Projects</a>
                 <a href="{{ root }}#resume" class="nav-link">Resume</a>
-                <a href="{{ root }}blog/" class="nav-link">Blog</a>
+                <a href="{{ root }}blog/" class="nav-link active">Blog</a>
                 <a href="{{ root }}#books" class="nav-link">Books</a>
                 <a href="{{ root }}#contact" class="nav-link">Contact</a>
-                <button id="theme-toggle" class="theme-toggle" aria-label="Toggle Dark Mode">
-                    <i class="fas fa-moon"></i>
-                </button>
             </div>
-            <button class="hamburger" id="hamburger" aria-label="Toggle menu">
-                <span></span>
-                <span></span>
-                <span></span>
-            </button>
+            <button id="theme-toggle" class="theme-toggle" aria-label="Toggle dark mode"><i class="fas fa-moon" aria-hidden="true"></i></button>
+            <button class="hamburger" id="hamburger" aria-label="Toggle menu" aria-controls="nav-menu" aria-expanded="false"><span></span><span></span><span></span></button>
         </div>
     </nav>
     {% block content %}{% endblock %}
     <footer class="footer">
         <div class="container">
-            <p>&copy; <span id="year"></span> Abish Pius. All rights reserved. <a href="{{ root }}rss.xml">RSS</a></p>
+            <p>&copy; <span id="year"></span> Abish Pius. All rights reserved.</p>
+            <a href="{{ root }}rss.xml">RSS</a>
         </div>
     </footer>
-    <button id="scroll-top" class="scroll-top" aria-label="Scroll to Top">
-        <i class="fas fa-arrow-up"></i>
-    </button>
     <script src="{{ root }}script.js"></script>
     <script src="{{ root }}assets/blog/blog.js"></script>
 </body>

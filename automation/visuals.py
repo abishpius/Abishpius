@@ -1,4 +1,4 @@
-"""Deterministic article covers (SVG for the site, PNG for social cards) and diagrams."""
+"""Deterministic article artwork (SVG for the site, PNG with the title for social cards) and diagrams."""
 from __future__ import annotations
 
 import hashlib
@@ -15,7 +15,7 @@ from .common import write_text
 WIDTH, HEIGHT = 1200, 630
 DARK, PURPLE, GOLD = (28, 16, 56), (111, 66, 193), (255, 193, 7)
 
-# Icons are polylines and circles on a 100 x 100 grid, so SVG and PNG draw the same shapes.
+# Icons are polylines and circles on a 100 x 100 grid, for the PNG.
 ICONS = {
     "Generative AI & LLMs": {"lines": [[(10, 20), (90, 20), (90, 70), (45, 70), (25, 90), (25, 70), (10, 70), (10, 20)],
                                        [(28, 38), (72, 38)], [(28, 53), (58, 53)]], "circles": []},
@@ -49,33 +49,88 @@ def _title_lines(title: str) -> tuple[list[str], int]:
     return textwrap.wrap(title, 29, max_lines=5, placeholder="..."), 44
 
 
-def cover_svg(slug: str, title: str, category: str) -> str:
-    points, edges = _network(slug)
-    lines, size = _title_lines(title)
-    icon = ICONS[category]
-    esc = lambda text: html.escape(text, quote=True)
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" role="img" aria-label="{esc(title)}">',
-           '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1c1038"/>'
-           '<stop offset="1" stop-color="#6f42c1"/></linearGradient></defs>',
-           f'<rect width="{WIDTH}" height="{HEIGHT}" fill="url(#g)"/>',
-           '<g stroke="#fff" stroke-opacity=".13" stroke-width="2">',
-           *(f'<path d="M{a[0]} {a[1]}L{b[0]} {b[1]}"/>' for a, b in edges), '</g>',
-           '<g fill="#ffc107" fill-opacity=".45">', *(f'<circle cx="{x}" cy="{y}" r="{r}"/>' for x, y, r in points), '</g>',
-           '<g transform="translate(980 400) scale(1.5)" fill="none" stroke="#ffc107" stroke-width="5" '
-           'stroke-linecap="round" stroke-linejoin="round">',
-           *('<polyline points="' + " ".join(f"{x},{y}" for x, y in line) + '"/>' for line in icon["lines"]),
-           *(f'<circle cx="{x}" cy="{y}" r="{r}" fill="#3c2378"/>' for x, y, r in icon["circles"]), '</g>',
-           '<g font-family="Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif">',
-           '<rect x="70" y="70" width="64" height="8" rx="4" fill="#ffc107"/>',
-           f'<text x="70" y="125" font-size="28" font-weight="600" fill="#ffc107">{esc(category)}</text>',
-           *(f'<text x="70" y="{170 + size + int(i * size * 1.2)}" font-size="{size}" font-weight="700" fill="#fff">{esc(line)}</text>'
-             for i, line in enumerate(lines)),
-           '<text x="70" y="565" font-size="28" fill="#fff" fill-opacity=".85">Abish Pius</text></g></svg>\n']
-    return "".join(out)
+# Flat colour sets for site covers: ground, large shapes, small shapes, highlight.
+PALETTES = (("#6f42c1", "#8b5fd1", "#d9c9f5", "#ffc107"), ("#1c1038", "#4a2a8a", "#9b78dc", "#ffc107"),
+            ("#ffc107", "#ffd75e", "#6f42c1", "#1c1038"), ("#e4d8f8", "#c9b3ef", "#6f42c1", "#ffc107"))
+
+
+def _motif(category: str, rng: random.Random, c: tuple) -> list[str]:
+    """An abstract picture of the category. Every article gets its own variation."""
+    _, big, small, hot = c
+    out: list[str] = []
+    rect = lambda x, y, w, h, fill, r=0: out.append(f'<rect x="{x:.0f}" y="{y:.0f}" width="{w:.0f}" height="{h:.0f}" rx="{r}" fill="{fill}"/>')
+    circle = lambda x, y, r, fill: out.append(f'<circle cx="{x:.0f}" cy="{y:.0f}" r="{r:.0f}" fill="{fill}"/>')
+    line = lambda pts, color, width: out.append(
+        f'<polyline points="{" ".join(f"{x:.0f},{y:.0f}" for x, y in pts)}" fill="none" stroke="{color}" stroke-width="{width}" '
+        'stroke-linecap="round" stroke-linejoin="round"/>')
+    if category == "Generative AI & LLMs":  # lines of tokens, the next one highlighted
+        last = 5
+        for row in range(last + 1):
+            x = 60
+            while x < WIDTH:
+                w = rng.choice((60, 90, 130, 180, 240))
+                if row < last or x < 420:
+                    rect(x, 42 + row * 98, w, 62, rng.choice((big, big, small)), 12)
+                elif row == last:
+                    rect(x, 42 + row * 98, 150, 62, hot, 12)
+                    break
+                x += w + 20
+    elif category == "AI Engineering & Agents":  # an orchestrator and its workers
+        cx, cy, turn, count = rng.randint(430, 770), 315, rng.random() * 6.3, rng.randint(6, 8)
+        nodes = [(cx + math.cos(turn + k * 6.283 / count) * 420, cy + math.sin(turn + k * 6.283 / count) * 225) for k in range(count)]
+        for x, y in nodes:
+            line([(cx, cy), (x, y)], big, 16)
+        line([nodes[0], (cx, cy), nodes[count // 2]], hot, 16)
+        for k, (x, y) in enumerate(nodes):
+            circle(x, y, rng.randint(34, 62), hot if k in (0, count // 2) else small)
+        circle(cx, cy, 118, big)
+        circle(cx, cy, 74, small)
+    elif category == "Data Science & ML":  # a scatter and its fitted curve
+        bend, start = rng.uniform(0.7, 2.2), rng.randint(470, 540)
+        curve = lambda x: start - (start - 110) * (x / WIDTH) ** bend
+        for _ in range(85):
+            x = rng.randint(30, WIDTH - 30)
+            circle(x, curve(x) + rng.gauss(0, 85), rng.choice((9, 13, 20)), rng.choice((big, big, small)))
+        line([(x, curve(x)) for x in range(0, WIDTH + 31, 30)], hot, 14)
+    elif category == "Cloud & MLOps":  # racks under changing load
+        for col in range(10):
+            height = rng.randint(2, 7)
+            for level in range(height):
+                rect(50 + col * 112, 540 - level * 78, 92, 62, hot if level == height - 1 and height > 5 else big if level % 2 else small, 8)
+    elif category == "AI Research & Mathematics":  # interfering waves
+        f, g = rng.uniform(1.2, 2.6), rng.uniform(0.6, 1.5)
+        for k in range(13):
+            pts = [(x, 60 + k * 43 + math.sin(x / WIDTH * 6.283 * f + k * 0.35) * 46 * math.sin(x / WIDTH * 3.142 * g + 0.4)) for x in range(0, WIDTH + 1, 20)]
+            line(pts, hot if k == 6 else small if k % 3 == 0 else big, 14 if k == 6 else 8)
+    elif category == "Computer Vision & Deep Learning":  # pixels and a detection window
+        cx, cy = rng.randint(4, 11), rng.randint(3, 5)
+        for x in range(16):
+            for y in range(8):
+                near = math.dist((x, y * 1.2), (cx, cy * 1.2)) + rng.uniform(-0.8, 0.8)
+                if near < 4.6 or rng.random() < 0.3:
+                    rect(40 + x * 71, 33 + y * 71, 61, 61, small if near < 2.6 else big, 6)
+        left, top = 40 + (cx - 2) * 71 - 5, 33 + (cy - 2) * 71 - 5
+        out.append(f'<rect x="{left}" y="{top}" width="355" height="355" fill="none" stroke="{hot}" stroke-width="16" rx="10"/>')
+    else:  # a double helix
+        turns, shift = rng.uniform(1.3, 2.1), rng.random() * 3
+        wave = lambda x, side: 315 + side * 190 * math.sin(x / WIDTH * 6.283 * turns + shift)
+        for k, x in enumerate(range(30, WIDTH, 48)):
+            line([(x, wave(x, 1)), (x, wave(x, -1))], hot if k % 7 == 3 else big, 14)
+        for side in (1, -1):
+            line([(x, wave(x, side)) for x in range(0, WIDTH + 1, 20)], small, 24)
+    return out
+
+
+def cover_svg(slug: str, category: str) -> str:
+    """Artwork without words: on the site, the title is always next to it."""
+    rng = random.Random(int(hashlib.sha256(slug.encode()).hexdigest(), 16))
+    colors = rng.choice(PALETTES)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}"><rect width="{WIDTH}" height="{HEIGHT}" '
+            f'fill="{colors[0]}"/>{"".join(_motif(category, rng, colors))}</svg>\n')
 
 
 def cover_png(path: Path, slug: str, title: str, category: str) -> None:
-    """Social networks do not accept SVG previews, so draw the same cover as PNG."""
+    """Social networks do not accept SVG previews, so they get a PNG that carries the title."""
     image = Image.new("RGB", (WIDTH, HEIGHT))
     draw = ImageDraw.Draw(image, "RGBA")
     for x in range(WIDTH):
@@ -103,7 +158,7 @@ def cover_png(path: Path, slug: str, title: str, category: str) -> None:
 
 
 def write_covers(folder: Path, slug: str, title: str, category: str) -> None:
-    write_text(folder / f"{slug}.svg", cover_svg(slug, title, category))
+    write_text(folder / f"{slug}.svg", cover_svg(slug, category))
     cover_png(folder / f"{slug}.png", slug, title, category)
 
 
