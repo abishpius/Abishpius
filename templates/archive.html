@@ -1,0 +1,50 @@
+{% extends "_base.html" %}
+{% from "_cards.html" import card %}
+{% block title %}Blog | {{ site.author }}{% endblock %}
+{% block meta %}
+    <meta name="description" content="{{ site.blog_description }}">
+    <link rel="canonical" href="{{ site.url }}/blog/">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="{{ site.blog_title }}">
+    <meta property="og:description" content="{{ site.blog_description }}">
+    <meta property="og:url" content="{{ site.url }}/blog/">
+    <meta name="twitter:card" content="summary">
+{% endblock %}
+{% block content %}
+    <main id="main" class="blog blog-archive">
+        <div class="container">
+            <h1 class="section-title">Blog</h1>
+            <div class="blog-intro">
+                <p>{{ site.blog_description }}</p>
+            </div>
+            {% if posts %}
+            <form class="blog-filters" id="blog-filters" role="search" data-page-size="{{ site.archive_page_size }}">
+                <label>Search <input type="search" name="q" placeholder="Title or description" autocomplete="off"></label>
+                <label>Category
+                    <select name="category"><option value="">All</option>{% for c in categories %}<option>{{ c }}</option>{% endfor %}</select>
+                </label>
+                <label>Tag
+                    <select name="tag"><option value="">All</option>{% for t in tags %}<option>{{ t }}</option>{% endfor %}</select>
+                </label>
+            </form>
+            <p class="blog-count" id="blog-count" role="status">{{ posts | length }} article{{ "" if posts | length == 1 else "s" }}</p>
+            <div class="blog-grid" id="blog-list">
+                {% for post in posts %}
+                {{ card(post, root) }}
+                {% endfor %}
+            </div>
+            <nav class="pagination" id="pagination" aria-label="Pages" hidden></nav>
+            {% else %}
+            <div class="blog-empty">
+                <i class="fas fa-pen-nib" aria-hidden="true"></i>
+                <h2>First article coming soon</h2>
+                <p>New technical articles will appear here. Until then, my earlier writing is on Medium.</p>
+            </div>
+            {% endif %}
+            <div class="blog-actions">
+                <a href="{{ root }}#blog" class="btn btn-secondary">Back to Home</a>
+                <a href="{{ site.medium_url }}" target="_blank" rel="noopener" class="btn btn-secondary">Medium Archive</a>
+            </div>
+        </div>
+    </main>
+{% endblock %}

@@ -1,0 +1,159 @@
+# type: feed      RSS or Atom
+#       github    GitHub releases feed for `repo`
+#       html      index page; article links match `link_pattern`, dates come from each article
+#       changelog one page with a dated heading per entry
+#       arxiv | hackernews | hf_papers | github_trending   APIs
+# discovery: true  community source, used to find topics, never cited as evidence
+# All endpoints were checked on 2027-01-01. Set enabled: false to pause one.
+# Failing sources are logged and skipped.
+sources:
+  # AI research and foundation models
+  - {name: Google DeepMind, type: feed, url: "https://deepmind.google/blog/rss.xml"}
+  - {name: Google AI Blog, type: feed, url: "https://blog.google/innovation-and-ai/technology/ai/rss/"}
+  - {name: Google Research, type: feed, url: "https://research.google/blog/rss/"}
+  - {name: OpenAI, type: feed, url: "https://openai.com/news/rss.xml"}
+  - {name: Anthropic, type: html, url: "https://www.anthropic.com/news", link_pattern: "^/news/[a-z0-9-]+$"}
+  - {name: Meta AI, type: html, url: "https://ai.meta.com/blog/", link_pattern: "^https://ai\\.meta\\.com/blog/[a-z0-9-]+/?$"}
+  - {name: Meta Engineering ML, type: feed, url: "https://engineering.fb.com/category/ml-applications/feed/"}
+  - {name: Microsoft Research, type: feed, url: "https://www.microsoft.com/en-us/research/feed/"}
+  - {name: NVIDIA Developer, type: feed, url: "https://developer.nvidia.com/blog/feed/"}
+  - {name: Hugging Face, type: feed, url: "https://huggingface.co/blog/feed.xml"}
+  - {name: Mistral AI, type: feed, url: "https://mistral.ai/news/rss"}
+  - {name: DeepSeek, type: changelog, url: "https://api-docs.deepseek.com/updates/"}
+  - {name: Allen Institute for AI, type: feed, url: "https://allenai.org/rss.xml"}
+  # Qwen: its blog renders client-side with no feed; covered by Hugging Face papers and Hacker News.
+
+  # Cloud and enterprise AI
+  - {name: Google Cloud Blog AI, type: feed, url: "https://cloudblog.withgoogle.com/products/ai-machine-learning/rss/"}
+  - {name: Google Cloud Agent Platform (Vertex AI) release notes, type: feed, url: "https://docs.cloud.google.com/feeds/gemini-enterprise-agent-platform-release-notes.xml"}
+  - {name: BigQuery release notes, type: feed, url: "https://docs.cloud.google.com/feeds/bigquery-release-notes.xml"}
+  - {name: Cloud Run release notes, type: feed, url: "https://docs.cloud.google.com/static/feeds/run-release-notes.xml"}
+  - {name: Google ADK, type: github, repo: google/adk-python}
+  - {name: Google Gen AI SDK, type: github, repo: googleapis/python-genai}
+  - {name: AWS Machine Learning, type: feed, url: "https://aws.amazon.com/blogs/machine-learning/feed/"}
+  - {name: Microsoft Azure, type: feed, url: "https://azure.microsoft.com/en-us/blog/feed/"}
+  - {name: Microsoft Foundry, type: feed, url: "https://devblogs.microsoft.com/foundry/feed/"}
+  - {name: Databricks, type: feed, url: "https://www.databricks.com/feed"}
+  - {name: Snowflake, type: feed, url: "https://www.snowflake.com/feed/"}
+  - {name: Kubernetes, type: feed, url: "https://kubernetes.io/feed.xml"}
+
+  # Machine learning and open source
+  - {name: PyTorch blog, type: feed, url: "https://pytorch.org/feed/"}
+  - {name: PyTorch, type: github, repo: pytorch/pytorch}
+  - {name: TensorFlow, type: github, repo: tensorflow/tensorflow}
+  - {name: JAX, type: github, repo: jax-ml/jax}
+  - {name: scikit-learn blog, type: feed, url: "https://blog.scikit-learn.org/feed.xml"}
+  - {name: scikit-learn, type: github, repo: scikit-learn/scikit-learn}
+  - {name: XGBoost, type: github, repo: dmlc/xgboost}
+  - {name: LightGBM, type: github, repo: lightgbm-org/LightGBM}
+  - {name: vLLM blog, type: feed, url: "https://vllm.ai/blog/rss.xml"}
+  - {name: vLLM, type: github, repo: vllm-project/vllm}
+  - {name: llama.cpp, type: github, repo: ggml-org/llama.cpp, max_items: 1}
+  - {name: Hugging Face Transformers, type: github, repo: huggingface/transformers}
+  - {name: LangChain blog, type: feed, url: "https://www.langchain.com/blog/rss.xml"}
+  - {name: LangGraph, type: github, repo: langchain-ai/langgraph, max_items: 1}
+  - {name: LlamaIndex, type: github, repo: run-llama/llama_index}
+  - {name: MLflow, type: github, repo: mlflow/mlflow}
+  - {name: Ray (Anyscale), type: feed, url: "https://www.anyscale.com/rss.xml"}
+  - {name: Ray, type: github, repo: ray-project/ray}
+  - {name: Apache Spark, type: github, repo: apache/spark}
+  - {name: Polars, type: github, repo: pola-rs/polars}
+  - {name: DuckDB blog, type: feed, url: "https://duckdb.org/feed.xml"}
+  - {name: DuckDB, type: github, repo: duckdb/duckdb}
+
+  # Academic research
+  - {name: arXiv, type: arxiv, categories: [cs.AI, cs.LG, cs.CL, cs.CV, cs.MA, cs.IR, stat.ML], max_items: 8}
+
+  # Community discovery
+  - {name: Hugging Face Papers, type: hf_papers, discovery: true, max_items: 12}
+  - {name: Hacker News, type: hackernews, discovery: true, queries: [LLM, machine learning, PyTorch, AI agents], min_points: 60, max_items: 10}
+  - {name: GitHub trending, type: github_trending, discovery: true, topics: [llm, machine-learning], max_items: 5}
+  # Reddit refuses most automated requests (404/429 when checked); tried anyway, skipped on failure.
+  - {name: Reddit MachineLearning, type: feed, url: "https://www.reddit.com/r/MachineLearning/.rss", discovery: true}
+  - {name: Reddit LocalLLaMA, type: feed, url: "https://www.reddit.com/r/LocalLLaMA/.rss", discovery: true}
+  # Kaggle: its only public feed stopped in 2020, so it is not included.
+
+# Credibility. Subdomains are included. Anything unlisted is tier "other":
+# it may give background, but does not count toward the minimum sources.
+primary_domains:
+  - deepmind.google
+  - blog.google
+  - research.google
+  - ai.google.dev
+  - aistudio.google.com
+  - cloud.google.com
+  - cloudblog.withgoogle.com
+  - google.github.io
+  - adk.dev
+  - openai.com
+  - anthropic.com
+  - claude.com
+  - ai.meta.com
+  - engineering.fb.com
+  - microsoft.com
+  - azure.com
+  - nvidia.com
+  - huggingface.co
+  - mistral.ai
+  - deepseek.com
+  - qwen.ai
+  - qwenlm.github.io
+  - allenai.org
+  - aws.amazon.com
+  - databricks.com
+  - snowflake.com
+  - kubernetes.io
+  - pytorch.org
+  - tensorflow.org
+  - jax.dev
+  - scikit-learn.org
+  - xgboost.readthedocs.io
+  - lightgbm.readthedocs.io
+  - vllm.ai
+  - langchain.com
+  - llamaindex.ai
+  - mlflow.org
+  - anyscale.com
+  - ray.io
+  - apache.org
+  - pola.rs
+  - polars.io
+  - duckdb.org
+  - python.org
+  - arxiv.org
+  - aclanthology.org
+  - openreview.net
+  - proceedings.mlr.press
+  - proceedings.neurips.cc
+  - nature.com
+  - science.org
+  - nih.gov
+  - fda.gov
+  - nist.gov
+  - github.com
+credible_domains:
+  - github.blog
+  - simonwillison.net
+  - martinfowler.com
+  - thenewstack.io
+  - infoq.com
+  - arstechnica.com
+  - technologyreview.com
+  - spectrum.ieee.org
+  - ieee.org
+  - acm.org
+  - lmsys.org
+  - lmarena.ai
+  - epoch.ai
+  - artificialanalysis.ai
+  - netflixtechblog.com
+  - uber.com
+  - stripe.com
+  - cloudflare.com
+  - stanford.edu
+  - berkeley.edu
+  - mit.edu
+  - cmu.edu
+peer_reviewed_domains: [aclanthology.org, proceedings.mlr.press, proceedings.neurips.cc, nature.com, science.org]
+# Never fetched or cited.
+blocked_domains: [medium.com, reddit.com, x.com, twitter.com, facebook.com, youtube.com, linkedin.com]

@@ -25,7 +25,7 @@ document.querySelectorAll('a[href^="#"]').forEach((anchor) => {
     const target = document.querySelector(this.getAttribute("href"));
     if (target) {
       const navHeight = document.querySelector(".navbar").offsetHeight;
-      const targetPosition = target.offsetTop - navHeight;
+      const targetPosition = target.getBoundingClientRect().top + window.scrollY - navHeight;
 
       window.scrollTo({
         top: targetPosition,
@@ -38,13 +38,7 @@ document.querySelectorAll('a[href^="#"]').forEach((anchor) => {
 // Navbar background on scroll
 window.addEventListener("scroll", function () {
   const navbar = document.querySelector(".navbar");
-  if (window.scrollY > 50) {
-    navbar.style.background = "rgba(255, 255, 255, 0.98)";
-    navbar.style.boxShadow = "0 2px 20px rgba(0, 0, 0, 0.1)";
-  } else {
-    navbar.style.background = "rgba(255, 255, 255, 0.95)";
-    navbar.style.boxShadow = "none";
-  }
+  navbar.classList.toggle("scrolled", window.scrollY > 50);
 });
 
 // Active navigation highlighting
@@ -114,11 +108,10 @@ document.addEventListener("DOMContentLoaded", function () {
 
       // Get form data
       const formData = new FormData(this);
-      const name = this.querySelector('input[type="text"]').value;
+      const [nameInput, subjectInput] = this.querySelectorAll('input[type="text"]');
+      const name = nameInput.value;
       const email = this.querySelector('input[type="email"]').value;
-      const subject = this.querySelector(
-        'input[type="text"]:nth-of-type(2)'
-      ).value;
+      const subject = subjectInput.value;
       const message = this.querySelector("textarea").value;
 
       // Simple validation

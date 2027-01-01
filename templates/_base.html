@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}{% endblock %}</title>
+    {% block meta %}{% endblock %}
+    <link rel="alternate" type="application/rss+xml" title="{{ site.blog_title }}" href="{{ root }}rss.xml">
+    <script>if (localStorage.getItem("theme") === "dark") document.documentElement.setAttribute("data-theme", "dark");</script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="{{ root }}style.css" rel="stylesheet">
+    <link href="{{ root }}assets/blog/blog.css" rel="stylesheet">
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav class="navbar" aria-label="Main">
+        <div class="nav-container">
+            <div class="nav-brand"><h2><a href="{{ root }}">Abish Pius</a></h2></div>
+            <div class="nav-menu" id="nav-menu">
+                <a href="{{ root }}#home" class="nav-link">Home</a>
+                <a href="{{ root }}#resume" class="nav-link">Resume</a>
+                <a href="{{ root }}blog/" class="nav-link">Blog</a>
+                <a href="{{ root }}#books" class="nav-link">Books</a>
+                <a href="{{ root }}#contact" class="nav-link">Contact</a>
+                <button id="theme-toggle" class="theme-toggle" aria-label="Toggle Dark Mode">
+                    <i class="fas fa-moon"></i>
+                </button>
+            </div>
+            <button class="hamburger" id="hamburger" aria-label="Toggle menu">
+                <span></span>
+                <span></span>
+                <span></span>
+            </button>
+        </div>
+    </nav>
+    {% block content %}{% endblock %}
+    <footer class="footer">
+        <div class="container">
+            <p>&copy; <span id="year"></span> Abish Pius. All rights reserved. <a href="{{ root }}rss.xml">RSS</a></p>
+        </div>
+    </footer>
+    <button id="scroll-top" class="scroll-top" aria-label="Scroll to Top">
+        <i class="fas fa-arrow-up"></i>
+    </button>
+    <script src="{{ root }}script.js"></script>
+    <script src="{{ root }}assets/blog/blog.js"></script>
+</body>
+</html>

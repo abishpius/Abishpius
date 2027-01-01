@@ -1,0 +1,18 @@
+{% from "_cards.html" import card %}
+            {% if posts %}
+            <div class="blog-grid">
+                {% for post in posts %}
+                {{ card(post, "") }}
+                {% endfor %}
+            </div>
+            {% else %}
+            <div class="blog-empty">
+                <i class="fas fa-pen-nib" aria-hidden="true"></i>
+                <h3>First article coming soon</h3>
+                <p>New technical articles will appear here. Until then, my earlier writing is on Medium.</p>
+            </div>
+            {% endif %}
+            <div class="blog-actions">
+                <a href="blog/" class="btn btn-primary">View All Articles</a>
+                <a href="{{ site.medium_url }}" target="_blank" rel="noopener" class="btn btn-secondary">Visit My Medium Blog</a>
+            </div>

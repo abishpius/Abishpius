@@ -1,0 +1,83 @@
+{% extends "_base.html" %}
+{% from "_cards.html" import card %}
+{% set url = site.url ~ "/blog/" ~ post.slug ~ "/" %}
+{% block title %}{{ post.title }} | {{ site.author }}{% endblock %}
+{% block meta %}
+    <meta name="description" content="{{ post.description }}">
+    <meta name="author" content="{{ site.author }}">
+    <link rel="canonical" href="{{ url }}">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="{{ site.author }}">
+    <meta property="og:title" content="{{ post.title }}">
+    <meta property="og:description" content="{{ post.description }}">
+    <meta property="og:url" content="{{ url }}">
+    <meta property="og:image" content="{{ site.url }}/{{ post.social_image }}">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Cover: {{ post.title }}">
+    <meta property="article:published_time" content="{{ post.published_at }}">
+    <meta property="article:section" content="{{ post.category }}">
+    {% for tag in post.tags %}<meta property="article:tag" content="{{ tag }}">
+    {% endfor %}<meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="{{ post.title }}">
+    <meta name="twitter:description" content="{{ post.description }}">
+    <meta name="twitter:image" content="{{ site.url }}/{{ post.social_image }}">
+    <script type="application/ld+json">{{ json_ld }}</script>
+{% endblock %}
+{% block content %}
+    <div class="reading-progress" id="reading-progress" aria-hidden="true"></div>
+    <main id="main" class="article-page">
+        <article class="article" id="article">
+            <a class="back-link" href="{{ root }}blog/"><i class="fas fa-arrow-left" aria-hidden="true"></i> Back to blog</a>
+            <header class="article-header">
+                <span class="blog-category">{{ post.category }}</span>
+                <h1>{{ post.title }}</h1>
+                <p class="article-description">{{ post.description }}</p>
+                <p class="article-meta">
+                    <span>{{ site.author }}</span>
+                    <time datetime="{{ post.date }}">{{ post.date_text }}</time>
+                    <span>{{ post.reading_time }} min read</span>
+                    {% if post.updated %}<span>Updated <time datetime="{{ post.updated }}">{{ post.updated }}</time></span>{% endif %}
+                </p>
+                <img class="article-cover" src="{{ root }}{{ post.cover_image }}" alt="Cover illustration for {{ post.title }}" width="1200" height="630">
+            </header>
+            {% if toc | length > 3 %}
+            <details class="toc" open>
+                <summary>Contents</summary>
+                <ol>{% for h in toc %}<li><a href="#{{ h.id }}">{{ h.name }}</a></li>{% endfor %}</ol>
+            </details>
+            {% endif %}
+            <div class="article-body">
+{{ content }}
+            </div>
+            <section class="references" aria-labelledby="references">
+                <h2 id="references">References</h2>
+                <ol>
+                    {% for s in post.sources %}
+                    <li id="ref-{{ loop.index }}"><a href="{{ s.url }}" rel="noopener noreferrer" target="_blank">{{ s.title }}</a> <span>{{ s.kind }}</span></li>
+                    {% endfor %}
+                </ol>
+            </section>
+            <p class="disclosure">This article was researched and written with AI assistance, then checked automatically against the sources above. Found an error? <a href="{{ root }}#contact">Let me know</a>.</p>
+            <ul class="tag-list" aria-label="Tags">{% for tag in post.tags %}<li class="skill-tag">{{ tag }}</li>{% endfor %}</ul>
+            <div class="share">
+                <a class="btn btn-primary" target="_blank" rel="noopener" href="https://www.linkedin.com/sharing/share-offsite/?url={{ url | urlencode }}"><i class="fab fa-linkedin" aria-hidden="true"></i>&nbsp;Share on LinkedIn</a>
+                <button type="button" class="btn btn-secondary" id="copy-url" data-url="{{ url }}">Copy link</button>
+            </div>
+            <nav class="post-nav" aria-label="More articles">
+                {% if previous %}<a href="{{ root }}blog/{{ previous.slug }}/" rel="prev"><small>Previous</small>{{ previous.title }}</a>{% endif %}
+                {% if next %}<a class="next" href="{{ root }}blog/{{ next.slug }}/" rel="next"><small>Next</small>{{ next.title }}</a>{% endif %}
+            </nav>
+        </article>
+        {% if related %}
+        <section class="related container" aria-labelledby="related">
+            <h2 id="related">Related articles</h2>
+            <div class="blog-grid">
+                {% for p in related %}
+                {{ card(p, root) }}
+                {% endfor %}
+            </div>
+        </section>
+        {% endif %}
+    </main>
+{% endblock %}
