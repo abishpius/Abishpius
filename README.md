@@ -70,7 +70,7 @@ Three times a week (Monday, Wednesday and Friday at 7:00 PM Eastern) GitHub Acti
 
 ### One-time setup
 
-1. **Settings > Pages > Build and deployment > Source**: choose **GitHub Actions**. Without this, automated articles are committed but never appear on the site, because GitHub does not run branch-based Pages builds for commits made by workflows.
+1. **Settings > Pages > Build and deployment > Source**: choose **GitHub Actions**. Deployment also worked with the older "Deploy from a branch" setting when this was set up, but then every push is deployed twice, and the branch build can finish last and replace the workflow's version.
 2. **Settings > Secrets and variables > Actions > Secrets > New repository secret**: add `ANTHROPIC_API_KEY` (or `GEMINI_API_KEY`, see [Change AI provider](#change-ai-provider)). Only the key for the selected provider is needed. Web search uses the same key. Also set a monthly spending limit in the provider's console, as a backstop that does not depend on this code.
 3. Try it: **Actions > Research and publish blog > Run workflow > Draft without publishing**. Read the summary and download the `blog-run` artifact to see the preview.
 
@@ -201,7 +201,7 @@ Calls stop before they could exceed $2.50 per run or $20 per month (`budget` in 
 | Symptom | Cause and fix |
 |---|---|
 | `ANTHROPIC_API_KEY is not set` | Add the secret (setup step 2) |
-| `The live site did not update`, or the deploy step fails | Set the Pages source to GitHub Actions (setup step 1) |
+| `The live site did not update`, or the deploy step fails | Set the Pages source to GitHub Actions (setup step 1), then run the workflow again |
 | Run succeeds without an article | Expected when nothing qualifies. The summary gives the reason |
 | `budget:` in the reason | A limit was reached. Raise it in `settings.yaml` or wait |
 | Articles are often rejected | Read the review notes in the summary before lowering thresholds |
