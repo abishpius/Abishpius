@@ -134,12 +134,12 @@ def test_front_matter_validation(bundle):
 def test_workflows():
     load = lambda name: yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))
     flow, deploy = load("publish-blog.yml"), load("deploy-pages.yml")
-    triggers = flow[True]  # YAML reads the key `on` as true
-    assert triggers["schedule"] == [{"cron": "0 19 * * 1,3,5", "timezone": "America/New_York"}] and "push" not in triggers
-    assert flow["concurrency"]["cancel-in-progress"] is False
-    # The job that talks to AI and the web cannot write; the job that writes has no AI keys.
-    assert flow["jobs"]["generate"]["permissions"] == {"contents": "read"}
-    assert "API_KEY" in json.dumps(flow["jobs"]["generate"]) and "API_KEY" not in json.dumps(flow["jobs"]["publish"])
+    # Articles are generated locally, so GitHub must never start a run by itself or hold an AI key.
+    assert set(flow[True]) == {"workflow_dispatch"}  # YAML reads the key `on` as true
+    assert set(deploy[True]) == {"push", "workflow_dispatch", "workflow_call"}
+    for workflow in (flow, deploy):
+        text = json.dumps(workflow)
+        assert "API_KEY" not in text and "secrets." not in text and '"contents": "write"' not in text
     assert deploy[True]["push"]["branches"] == ["master"]
     for workflow in (flow, deploy):
         for job in workflow["jobs"].values():

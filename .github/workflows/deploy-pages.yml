@@ -16,7 +16,7 @@ jobs:
     outputs:
       sha: ${{ steps.site.outputs.sha }}
     steps:
-      # Always deploy the newest commit, including one the publish workflow just pushed.
+      # Always deploy the newest commit, even when an older run is repeated.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: master
