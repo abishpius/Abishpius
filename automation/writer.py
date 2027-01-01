@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+from . import sandbox_runner
 from .common import prompt, settings
 from .providers import Provider
 from .ranking import TEXT, TEXTS as STRINGS, _object
@@ -31,6 +32,9 @@ def write(provider: Provider, topic: dict, sources: list[dict], related: list[di
     task = (f"Write the article.\n\nTopic: {topic['title']}\nPublished: {topic.get('published') or 'unknown'}\n"
             f"Question to answer: {topic.get('angle') or 'What should practitioners understand about this?'}\n"
             f"Length: {cfg['quality']['min_words']} to {limit} words, excluding code. Use only the length the material earns.")
+    if not sandbox_runner.available():
+        task += ("\n\nCode cannot be executed in this run, so no output will be added below examples. Do not state or imply "
+                 "results of running code. Results worked out by hand must show the calculation.")
     if topic.get("outline"):
         task += (f"\n\nThe editor's plan, to adapt where the sources lead elsewhere. It is not evidence.\n"
                  f"Working title: {topic['proposed_title']}\nWhy it matters: {topic['significance']}\n"

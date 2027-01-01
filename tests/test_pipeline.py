@@ -25,6 +25,15 @@ def test_article_is_revised_then_approved(budget):
     assert "Attribute the speedup" in revision
 
 
+@pytest.mark.parametrize("available", [True, False])
+def test_writer_knows_whether_code_can_run(budget, monkeypatch, available):
+    monkeypatch.setattr("automation.sandbox_runner.available", lambda: available)
+    monkeypatch.setattr("automation.sandbox_runner.run_python", lambda code: (True, "1"))
+    run(budget)
+    task = next(task for role, task in mock.run.provider.log if role == "writing")
+    assert ("cannot be executed" in task) is not available
+
+
 def test_article_is_rejected_after_two_revisions(budget):
     result = run(budget, {"review": [mock.verdict(depth=10, readability=60)]})
     assert result["status"] == "rejected" and len(result["attempts"]) == 3
