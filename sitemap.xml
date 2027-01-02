@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-<url><loc>https://abishpius.github.io/Abishpius/</loc></url>
-<url><loc>https://abishpius.github.io/Abishpius/blog/</loc></url>
+<url><loc>https://abishpius.github.io/Abishpius/</loc><lastmod>2027-01-01</lastmod></url>
+<url><loc>https://abishpius.github.io/Abishpius/blog/</loc><lastmod>2027-01-01</lastmod></url>
+<url><loc>https://abishpius.github.io/Abishpius/blog/when-to-split-prefill-and-decode-across-processors-and-what-batch/</loc><lastmod>2027-01-01</lastmod></url>
 </urlset>

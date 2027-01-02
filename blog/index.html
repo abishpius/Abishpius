@@ -42,11 +42,28 @@
                 <h1>Blog</h1>
                 <p>Practical engineering analysis of AI, machine learning and data science developments.</p>
             </div>
-            <div class="blog-empty">
-                <i class="fas fa-pen-nib" aria-hidden="true"></i>
-                <h2>First article coming soon</h2>
-                <p>New technical articles will appear here. Until then, my earlier writing is on Medium.</p>
+            <form class="blog-filters" id="blog-filters" role="search" data-page-size="9">
+                <label>Search <input type="search" name="q" placeholder="Title or description" autocomplete="off"></label>
+                <label>Category
+                    <select name="category"><option value="">All</option><option>AI Engineering &amp; Agents</option></select>
+                </label>
+                <label>Tag
+                    <select name="tag"><option value="">All</option><option>Heterogeneous computing</option><option>LLM inference</option><option>LLM serving</option><option>On-device AI</option><option>Performance modeling</option></select>
+                </label>
+            </form>
+            <p class="blog-count" id="blog-count" role="status">1 article</p>
+            <div class="blog-grid" id="blog-list">
+                <article class="blog-card" data-category="AI Engineering &amp; Agents" data-tags="LLM inference|Performance modeling|Heterogeneous computing|LLM serving|On-device AI" data-search="when to split prefill and decode across processors, and what batch size really costs a compute-versus-bandwidth model of llm inference, worked through by hand: when a cpu/gpu handoff should pay off, how batching trades throughput for latency, and where the model fails.">
+    <img class="blog-image" src="../assets/blog/covers/when-to-split-prefill-and-decode-across-processors-and-what-batch.svg" alt="" width="1200" height="630" loading="lazy">
+    <div class="blog-content">
+        <span class="blog-category">AI Engineering &amp; Agents</span>
+        <h3><a href="../blog/when-to-split-prefill-and-decode-across-processors-and-what-batch/">When to split prefill and decode across processors, and what batch size really costs</a></h3>
+        <p class="blog-summary">A compute-versus-bandwidth model of LLM inference, worked through by hand: when a CPU/GPU handoff should pay off, how batching trades throughput for latency, and where the model fails.</p>
+        <p class="blog-meta"><time datetime="2027-01-01">January 1, 2027</time><span>10 min read</span></p>
+    </div>
+</article>
             </div>
+            <nav class="pagination" id="pagination" aria-label="Pages" hidden></nav>
             <div class="blog-actions">
                 <a href="../#blog" class="btn btn-secondary">Back to Home</a>
                 <a href="https://abishpius.medium.com/" target="_blank" rel="noopener" class="btn btn-secondary">Medium Archive</a>

@@ -1,1 +1,43 @@
-{"articles": []}
+{
+  "articles": [
+    {
+      "id": "89cdf737aa16",
+      "title": "When to split prefill and decode across processors, and what batch size really costs",
+      "slug": "when-to-split-prefill-and-decode-across-processors-and-what-batch",
+      "date": "2027-01-01",
+      "description": "A compute-versus-bandwidth model of LLM inference, worked through by hand: when a CPU/GPU handoff should pay off, how batching trades throughput for latency, and where the model fails.",
+      "category": "AI Engineering & Agents",
+      "tags": [
+        "LLM inference",
+        "Performance modeling",
+        "Heterogeneous computing",
+        "LLM serving",
+        "On-device AI"
+      ],
+      "keywords": [
+        "prefill decode handoff threshold",
+        "roofline model",
+        "heterogeneous LLM inference",
+        "KV cache bandwidth",
+        "batch size latency trade-off",
+        "chunked prefill",
+        "Sarathi-Serve",
+        "DistServe",
+        "vLLM PagedAttention",
+        "Llama-3.2-1B llama.cpp",
+        "on-device inference"
+      ],
+      "primary_url": "https://arxiv.org/abs/2612.51084",
+      "source_urls": [
+        "arxiv.org/abs/2612.51084",
+        "arxiv.org/abs/2401.09670",
+        "arxiv.org/abs/2309.06180",
+        "arxiv.org/abs/2403.02310",
+        "arxiv.org/abs/2402.16363",
+        "arxiv.org/abs/2602.11506"
+      ],
+      "run_id": "20270101-190002",
+      "trigger": "schedule"
+    }
+  ]
+}

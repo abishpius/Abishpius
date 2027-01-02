@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>When to split prefill and decode across processors, and what batch size really costs | Abish Pius</title>
+    <meta name="description" content="A compute-versus-bandwidth model of LLM inference, worked through by hand: when a CPU/GPU handoff should pay off, how batching trades throughput for latency, and where the model fails.">
+    <meta name="author" content="Abish Pius">
+    <link rel="canonical" href="https://abishpius.github.io/Abishpius/blog/when-to-split-prefill-and-decode-across-processors-and-what-batch/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Abish Pius">
+    <meta property="og:title" content="When to split prefill and decode across processors, and what batch size really costs">
+    <meta property="og:description" content="A compute-versus-bandwidth model of LLM inference, worked through by hand: when a CPU/GPU handoff should pay off, how batching trades throughput for latency, and where the model fails.">
+    <meta property="og:url" content="https://abishpius.github.io/Abishpius/blog/when-to-split-prefill-and-decode-across-processors-and-what-batch/">
+    <meta property="og:image" content="https://abishpius.github.io/Abishpius/assets/blog/covers/when-to-split-prefill-and-decode-across-processors-and-what-batch.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Cover: When to split prefill and decode across processors, and what batch size really costs">
+    <meta property="article:published_time" content="2027-01-01T19:07:59-05:00">
+    <meta property="article:section" content="AI Engineering &amp; Agents">
+<meta property="article:tag" content="LLM inference">
+<meta property="article:tag" content="Performance modeling">
+<meta property="article:tag" content="Heterogeneous computing">
+<meta property="article:tag" content="LLM serving">
+<meta property="article:tag" content="On-device AI">
+<meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="When to split prefill and decode across processors, and what batch size really costs">
+    <meta name="twitter:description" content="A compute-versus-bandwidth model of LLM inference, worked through by hand: when a CPU/GPU handoff should pay off, how batching trades throughput for latency, and where the model fails.">
+    <meta name="twitter:image" content="https://abishpius.github.io/Abishpius/assets/blog/covers/when-to-split-prefill-and-decode-across-processors-and-what-batch.png">
+    <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "When to split prefill and decode across processors, and what batch size really costs", "description": "A compute-versus-bandwidth model of LLM inference, worked through by hand: when a CPU/GPU handoff should pay off, how batching trades throughput for latency, and where the model fails.", "datePublished": "2027-01-01T19:07:59-05:00", "dateModified": "2027-01-01T19:07:59-05:00", "url": "https://abishpius.github.io/Abishpius/blog/when-to-split-prefill-and-decode-across-processors-and-what-batch/", "mainEntityOfPage": "https://abishpius.github.io/Abishpius/blog/when-to-split-prefill-and-decode-across-processors-and-what-batch/", "image": "https://abishpius.github.io/Abishpius/assets/blog/covers/when-to-split-prefill-and-decode-across-processors-and-what-batch.png", "articleSection": "AI Engineering & Agents", "keywords": ["LLM inference", "Performance modeling", "Heterogeneous computing", "LLM serving", "On-device AI"], "wordCount": 2208, "inLanguage": "en", "author": {"@type": "Person", "name": "Abish Pius", "url": "https://abishpius.github.io/Abishpius/", "sameAs": ["https://www.linkedin.com/in/abish-pius-424566b3/"]}}</script>
+    <link rel="alternate" type="application/rss+xml" title="Abish Pius | AI and Data Science Blog" href="../../rss.xml">
+    <script>document.documentElement.dataset.theme = localStorage.getItem("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:ital,wght@0,400..900;1,400..900&display=swap" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="../../style.css" rel="stylesheet">
+    <link href="../../assets/blog/blog.css" rel="stylesheet">
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav class="navbar" aria-label="Main">
+        <div class="nav-container">
+            <a class="nav-brand" href="../../">Abish Pius</a>
+            <div class="nav-menu" id="nav-menu">
+                <a href="../../#projects" class="nav-link">Projects</a>
+                <a href="../../#resume" class="nav-link">Resume</a>
+                <a href="../../blog/" class="nav-link active">Blog</a>
+                <a href="../../#books" class="nav-link">Books</a>
+                <a href="../../#contact" class="nav-link">Contact</a>
+            </div>
+            <button id="theme-toggle" class="theme-toggle" aria-label="Toggle dark mode"><i class="fas fa-moon" aria-hidden="true"></i></button>
+            <button class="hamburger" id="hamburger" aria-label="Toggle menu" aria-controls="nav-menu" aria-expanded="false"><span></span><span></span><span></span></button>
+        </div>
+    </nav>
+    <div class="reading-progress" id="reading-progress" aria-hidden="true"></div>
+    <main id="main" class="article-page">
+        <article class="article" id="article">
+            <a class="back-link" href="../../blog/"><i class="fas fa-arrow-left" aria-hidden="true"></i> Back to blog</a>
+            <header class="article-header">
+                <span class="blog-category">AI Engineering &amp; Agents</span>
+                <h1>When to split prefill and decode across processors, and what batch size really costs</h1>
+                <p class="article-description">A compute-versus-bandwidth model of LLM inference, worked through by hand: when a CPU/GPU handoff should pay off, how batching trades throughput for latency, and where the model fails.</p>
+                <p class="article-meta">
+                    <span>Abish Pius</span>
+                    <time datetime="2027-01-01">January 1, 2027</time>
+                    <span>10 min read</span>
+                </p>
+                <img class="article-cover" src="../../assets/blog/covers/when-to-split-prefill-and-decode-across-processors-and-what-batch.svg" alt="" width="1200" height="630">
+            </header>
+            <details class="toc" open>
+                <summary>Contents</summary>
+                <ol><li><a href="#section-why-the-two-phases-want-different-hardware">Why the two phases want different hardware</a></li><li><a href="#section-the-handoff-threshold-derived">The handoff threshold, derived</a></li><li><a href="#section-how-much-error-the-decision-tolerates">How much error the decision tolerates</a></li><li><a href="#section-what-batch-size-buys-and-who-pays">What batch size buys, and who pays</a></li><li><a href="#section-where-the-simple-model-breaks">Where the simple model breaks</a></li><li><a href="#section-what-to-do-with-this">What to do with this</a></li></ol>
+            </details>
+            <div class="article-body">
+<p>On a Xiaomi 17 running a four-bit Llama-3.2-1B in llama.cpp, the GPU processes the prompt at 744.0 tokens/s against the CPU's 326.8. During generation the order flips: 76.1 tokens/s on the CPU, 46.1 on the GPU. Those measurements are from Cai et al. (2026), as reported in <sup class="cite"><a href="#ref-1" aria-label="Reference 1">[1]</a></sup>. So neither processor is "the fast one", and the obvious idea is to use both.</p>
+<p>A new preprint by Zhenyu Wang and Shahriar Nirjon asks when that is worth doing. It derives a handoff threshold: a maximum switching delay below which splitting the phases beats running everything on either processor <sup class="cite"><a href="#ref-1" aria-label="Reference 1">[1]</a></sup>. Applied to published measurements of 20 model–device configurations, 19 have a positive threshold, and 16 keep one under hypothetical throughput variations of ±5% <sup class="cite"><a href="#ref-1" aria-label="Reference 1">[1]</a></sup>.</p>
+<p>Can a model this simple guide real decisions? For a single request, it is a useful screening test if you feed it measured throughput. The totals and savings below are model predictions, though, not checked against a measured split run. For batching, the model gives useful bounds. For a shared server, it misses the main reason people separate the phases.</p>
+<p><em>The formulas and sizing numbers below are worked out from the paper's stated setup. They are not copied from its equations, and the paper's own formulation may differ in detail.</em></p>
+<h2 id="section-why-the-two-phases-want-different-hardware">Why the two phases want different hardware</h2>
+<p>The roofline model says a kernel can't finish faster than its slower resource allows <sup class="cite"><a href="#ref-1" aria-label="Reference 1">[1]</a></sup>:</p>
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mi>t</mi><mo>≥</mo><mo>max</mo><mrow><mo stretchy="true" fence="true" form="prefix">(</mo><mfrac><mrow><mi>F</mi></mrow><mrow><mi>Π</mi></mrow></mfrac><mo>,</mo><mfrac><mrow><mi>D</mi></mrow><mrow><mi>β</mi></mrow></mfrac><mo stretchy="true" fence="true" form="postfix">)</mo></mrow></mrow></math>
+<p>Here <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>F</mi></mrow></math> is the arithmetic work, <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Π</mi></mrow></math> the peak compute rate, <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>D</mi></mrow></math> the bytes moved and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>β</mi></mrow></math> the memory bandwidth.</p>
+<p>Prefill handles many prompt positions at once, so each weight loaded is reused across them <sup class="cite"><a href="#ref-1" aria-label="Reference 1">[1]</a></sup>. Decoding handles one new token per request but incurs a similar level of I/O. The DistServe authors describe prefill of non-trivial prompts as tending to be compute-bound, and decoding as constrained by memory bandwidth <sup class="cite"><a href="#ref-2" aria-label="Reference 2">[2]</a></sup>.</p>
+<p>One result shows the distinction well. Gope et al. (2024), as reported in <sup class="cite"><a href="#ref-1" aria-label="Reference 1">[1]</a></sup>, found that a packed kernel on an Arm server nearly tripled prefill throughput for Llama-3 8B at batch size one, but improved decoding by less than two percent. At batch size 32, the same kernel more than doubled decoding throughput <sup class="cite"><a href="#ref-1" aria-label="Reference 1">[1]</a></sup>. Faster arithmetic does little while you are waiting on memory. Batching supplies the weight reuse that makes arithmetic matter again.</p>
+<h2 id="section-the-handoff-threshold-derived">The handoff threshold, derived</h2>
+<p>Let <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi></mrow></math> be the prompt length and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>G</mi></mrow></math> the number of output tokens. Prefill produces the first output token, so decoding runs <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>G</mi><mo>−</mo><mn>1</mn></mrow></math> steps. Let <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi></mrow></math> be the handoff delay: making the GPU's KV cache available to the CPU in a compatible layout.</p>
+<p>Write <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>p</mi><mi>g</mi></msub><mo>,</mo><msub><mi>p</mi><mi>c</mi></msub></mrow></math> for GPU and CPU prefill throughput, and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>d</mi><mi>g</mi></msub><mo>,</mo><msub><mi>d</mi><mi>c</mi></msub></mrow></math> for decode throughput. Assuming constant rates, the three strategies cost:</p>
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>T</mi><mrow><mtext>GPU</mtext></mrow></msub><mo>=</mo><mfrac><mrow><mi>P</mi></mrow><mrow><msub><mi>p</mi><mi>g</mi></msub></mrow></mfrac><mo>+</mo><mfrac><mrow><mi>G</mi><mo>−</mo><mn>1</mn></mrow><mrow><msub><mi>d</mi><mi>g</mi></msub></mrow></mfrac></mrow></math>
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>T</mi><mrow><mtext>CPU</mtext></mrow></msub><mo>=</mo><mfrac><mrow><mi>P</mi></mrow><mrow><msub><mi>p</mi><mi>c</mi></msub></mrow></mfrac><mo>+</mo><mfrac><mrow><mi>G</mi><mo>−</mo><mn>1</mn></mrow><mrow><msub><mi>d</mi><mi>c</mi></msub></mrow></mfrac></mrow></math>
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>T</mi><mrow><mtext>split</mtext></mrow></msub><mo>=</mo><mfrac><mrow><mi>P</mi></mrow><mrow><msub><mi>p</mi><mi>g</mi></msub></mrow></mfrac><mo>+</mo><mi>H</mi><mo>+</mo><mfrac><mrow><mi>G</mi><mo>−</mo><mn>1</mn></mrow><mrow><msub><mi>d</mi><mi>c</mi></msub></mrow></mfrac></mrow></math>
+<p>Splitting must beat both single-processor options, so <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi></mrow></math> must be below:</p>
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msup><mi>H</mi><mo>*</mo></msup><mo>=</mo><mo>min</mo><mrow><mo stretchy="true" fence="true" form="prefix">[</mo><mo stretchy="false">(</mo><mi>G</mi><mo>−</mo><mn>1</mn><mo stretchy="false">)</mo><mrow><mo stretchy="true" fence="true" form="prefix">(</mo><mfrac><mrow><mn>1</mn></mrow><mrow><msub><mi>d</mi><mi>g</mi></msub></mrow></mfrac><mo>−</mo><mfrac><mrow><mn>1</mn></mrow><mrow><msub><mi>d</mi><mi>c</mi></msub></mrow></mfrac><mo stretchy="true" fence="true" form="postfix">)</mo></mrow><mo>,</mo><mspace width="0.278em"></mspace><mi>P</mi><mrow><mo stretchy="true" fence="true" form="prefix">(</mo><mfrac><mrow><mn>1</mn></mrow><mrow><msub><mi>p</mi><mi>c</mi></msub></mrow></mfrac><mo>−</mo><mfrac><mrow><mn>1</mn></mrow><mrow><msub><mi>p</mi><mi>g</mi></msub></mrow></mfrac><mo stretchy="true" fence="true" form="postfix">)</mo></mrow><mo stretchy="true" fence="true" form="postfix">]</mo></mrow></mrow></math>
+<p>The first term is the decode time saved compared with staying on the GPU. The second is the prefill time saved compared with staying on the CPU. <strong>The smaller saving sets your budget.</strong> A long prompt with a one-token answer has a budget of zero, however fast the GPU is.</p>
+<figure class="diagram"><div class="diagram-scroll" tabindex="0"><svg viewBox="0 0 822 592" style="min-width:480px;max-width:822px" role="img" aria-labelledby="dd51102cdt dd51102cdc"><title id="dd51102cdt">Choosing where to run prefill and decode for one request</title><desc id="dd51102cdc">Decision flow: measure phase throughputs, check whether different processors win each phase, compute the handoff budget, and split only if the measured handoff delay is below it.</desc><defs><marker id="dd51102cda" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs><g class="edges"><path d="M185 76C185 106 411 105 411 135" marker-end="url(#dd51102cda)"/><path d="M411 202C411 232 411 231 411 261" marker-end="url(#dd51102cda)"/><path d="M506 170L752 170L752 548L622 548" marker-end="url(#dd51102cda)"/><path d="M316 44L70 44L70 296L313 296" marker-end="url(#dd51102cda)"/><path d="M411 328C411 358 411 357 411 387" marker-end="url(#dd51102cda)"/><path d="M732 44L764 44L764 422L509 422" marker-end="url(#dd51102cda)"/><path d="M411 454C411 484 298 483 298 513" marker-end="url(#dd51102cda)"/><path d="M411 454C411 484 524 483 524 513" marker-end="url(#dd51102cda)"/></g><g class="node input"><rect x="90" y="12" width="190" height="64" rx="32"/><text x="185" y="49">Measure 4 phase rates</text></g><g class="node decision"><rect x="316" y="138" width="190" height="64" rx="4"/><text x="411" y="166">Different winner per</text><text x="411" y="184">phase?</text></g><g class="node process"><rect x="316" y="264" width="190" height="64" rx="12"/><text x="411" y="301">Compute budget H*</text></g><g class="node input"><rect x="316" y="12" width="190" height="64" rx="32"/><text x="411" y="40">Prompt and output</text><text x="411" y="58">length</text></g><g class="node decision"><rect x="316" y="390" width="190" height="64" rx="4"/><text x="411" y="427">Handoff below H*?</text></g><g class="node input"><rect x="542" y="12" width="190" height="64" rx="32"/><text x="637" y="49">Measured handoff delay</text></g><g class="node output"><rect x="203" y="516" width="190" height="64" rx="32"/><text x="298" y="553">Split the phases</text></g><g class="node output"><rect x="429" y="516" width="190" height="64" rx="32"/><text x="524" y="553">Best single processor</text></g><g class="labels"><text x="411" y="236">yes</text><text x="752" y="359">no</text><text x="354" y="488">yes</text><text x="468" y="488">no</text></g></svg></div><figcaption>Choosing where to run prefill and decode for one request</figcaption></figure>
+<h3 id="section-working-the-phone-example">Working the phone example</h3>
+<p>With the Xiaomi figures:</p>
+<ul>
+<li>Decode saving: 1/46.1 − 1/76.1 ≈ 8.55 ms per decode step</li>
+<li>Prefill saving: 1/326.8 − 1/744.0 ≈ 1.72 ms per prompt token</li>
+</ul>
+<p>Take a 1,000-token prompt and 100 output tokens. The predicted times are:</p>
+<div class="table-wrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>Strategy</th>
+<th>Prefill</th>
+<th>Decode (99 steps)</th>
+<th>Predicted total</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GPU only</td>
+<td>1.344 s</td>
+<td>2.148 s</td>
+<td>3.492 s</td>
+</tr>
+<tr>
+<td>CPU only</td>
+<td>3.060 s</td>
+<td>1.301 s</td>
+<td>4.361 s</td>
+</tr>
+<tr>
+<td>Split</td>
+<td>1.344 s</td>
+<td>1.301 s</td>
+<td>2.645 s + <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi></mrow></math></td>
+</tr>
+</tbody>
+</table></div>
+<p>The budget is min(847 ms, 1,716 ms) = 847 ms. If the handoff takes 100 ms, the model predicts a saving of about 21% against GPU-only. If it takes a second, stay on the GPU.</p>
+<p>The ratio of the two savings is also handy: 8.55 / 1.72 ≈ 5. On this device, when the prompt is more than about five times the decode length, GPU-only is the alternative to beat. Below that, it is CPU-only.</p>
+<h3 id="section-longer-prompts-also-make-the-handoff-dearer">Longer prompts also make the handoff dearer</h3>
+<p>KV state grows with the prompt, so a fixed <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi></mrow></math> is optimistic. The paper considers a delay that grows linearly with prompt length and identifies a range of prompt lengths that favour switching <sup class="cite"><a href="#ref-1" aria-label="Reference 1">[1]</a></sup>. Write the delay as <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi><mo>=</mo><msub><mi>h</mi><mn>0</mn></msub><mo>+</mo><msub><mi>h</mi><mn>1</mn></msub><mi>P</mi></mrow></math>, with fixed cost <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mn>0</mn></msub></mrow></math> and per-token cost <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mn>1</mn></msub></mrow></math>.</p>
+<p>Suppose <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mn>0</mn></msub></mrow></math> = 50 ms and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mn>1</mn></msub></mrow></math> = 0.2 ms per token. These are illustrative values, not measurements. For the same 100-token output:</p>
+<ul>
+<li><strong>Lower limit:</strong> <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi></mrow></math> &gt; 50 / (1.716 − 0.2) ≈ 33 tokens, or the fixed cost isn't recovered against CPU-only.</li>
+<li><strong>Upper limit:</strong> <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi></mrow></math> &lt; (847 − 50) / 0.2 ≈ 3,980 tokens, or transfer eats the decode saving against GPU-only.</li>
+</ul>
+<p>If <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mn>1</mn></msub></mrow></math> exceeds 1.72 ms per token, no prompt length works. That makes the per-token handoff cost the first number to measure on your own device and runtime.</p>
+<div class="code-block"><div class="code-head"><span>python</span><span class="code-note">Syntax checked, not executed</span><button type="button" class="copy-code">Copy</button></div><pre tabindex="0"><code><span class="k">def</span><span class="w"> </span><span class="nf">choose</span><span class="p">(</span><span class="n">P</span><span class="p">,</span> <span class="n">G</span><span class="p">,</span> <span class="n">p_gpu</span><span class="p">,</span> <span class="n">p_cpu</span><span class="p">,</span> <span class="n">d_gpu</span><span class="p">,</span> <span class="n">d_cpu</span><span class="p">,</span> <span class="n">h0</span><span class="p">,</span> <span class="n">h1</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Rates in tokens/s; h0 in seconds; h1 in seconds per prompt token."""</span>
+    <span class="n">steps</span> <span class="o">=</span> <span class="n">G</span> <span class="o">-</span> <span class="mi">1</span>
+    <span class="n">handoff</span> <span class="o">=</span> <span class="n">h0</span> <span class="o">+</span> <span class="n">h1</span> <span class="o">*</span> <span class="n">P</span>
+    <span class="n">times</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="s2">"gpu_only"</span><span class="p">:</span> <span class="n">P</span> <span class="o">/</span> <span class="n">p_gpu</span> <span class="o">+</span> <span class="n">steps</span> <span class="o">/</span> <span class="n">d_gpu</span><span class="p">,</span>
+        <span class="s2">"cpu_only"</span><span class="p">:</span> <span class="n">P</span> <span class="o">/</span> <span class="n">p_cpu</span> <span class="o">+</span> <span class="n">steps</span> <span class="o">/</span> <span class="n">d_cpu</span><span class="p">,</span>
+        <span class="s2">"split"</span><span class="p">:</span> <span class="n">P</span> <span class="o">/</span> <span class="n">p_gpu</span> <span class="o">+</span> <span class="n">handoff</span> <span class="o">+</span> <span class="n">steps</span> <span class="o">/</span> <span class="n">d_cpu</span><span class="p">,</span>
+    <span class="p">}</span>
+    <span class="n">budget</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">steps</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">/</span> <span class="n">d_gpu</span> <span class="o">-</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">d_cpu</span><span class="p">),</span>
+                 <span class="n">P</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">/</span> <span class="n">p_cpu</span> <span class="o">-</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">p_gpu</span><span class="p">))</span>
+    <span class="k">return</span> <span class="nb">min</span><span class="p">(</span><span class="n">times</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="n">times</span><span class="o">.</span><span class="n">get</span><span class="p">),</span> <span class="n">budget</span><span class="p">,</span> <span class="n">times</span>
+
+<span class="c1"># Throughputs: published phone figures. Handoff costs: assumptions.</span>
+<span class="k">for</span> <span class="n">P</span><span class="p">,</span> <span class="n">G</span> <span class="ow">in</span> <span class="p">[(</span><span class="mi">20</span><span class="p">,</span> <span class="mi">100</span><span class="p">),</span> <span class="p">(</span><span class="mi">1000</span><span class="p">,</span> <span class="mi">100</span><span class="p">),</span> <span class="p">(</span><span class="mi">1000</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span> <span class="p">(</span><span class="mi">6000</span><span class="p">,</span> <span class="mi">100</span><span class="p">)]:</span>
+    <span class="n">best</span><span class="p">,</span> <span class="n">budget</span><span class="p">,</span> <span class="n">times</span> <span class="o">=</span> <span class="n">choose</span><span class="p">(</span><span class="n">P</span><span class="p">,</span> <span class="n">G</span><span class="p">,</span> <span class="mf">744.0</span><span class="p">,</span> <span class="mf">326.8</span><span class="p">,</span> <span class="mf">46.1</span><span class="p">,</span> <span class="mf">76.1</span><span class="p">,</span>
+                                 <span class="n">h0</span><span class="o">=</span><span class="mf">0.050</span><span class="p">,</span> <span class="n">h1</span><span class="o">=</span><span class="mf">0.0002</span><span class="p">)</span>
+    <span class="n">shown</span> <span class="o">=</span> <span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="nb">round</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span> <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">times</span><span class="o">.</span><span class="n">items</span><span class="p">()}</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">P</span><span class="p">,</span> <span class="n">G</span><span class="p">,</span> <span class="n">best</span><span class="p">,</span> <span class="s2">"budget_s="</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">budget</span><span class="p">,</span> <span class="mi">3</span><span class="p">),</span> <span class="n">shown</span><span class="p">)</span>
+</code></pre></div>
+<p>Working the same four cases by hand from the formulas shows each way the decision can go:</p>
+<div class="table-wrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>Prompt, output</th>
+<th>Handoff <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>50</mn><mo>+</mo><mn>0.2</mn><mi>P</mi></mrow></math></th>
+<th>Budget <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>H</mi><mo>*</mo></msup></mrow></math></th>
+<th>Choice</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>20, 100</td>
+<td>54 ms</td>
+<td>20 × 1.716 ≈ 34 ms</td>
+<td>CPU-only</td>
+<td>Too little prefill to speed up</td>
+</tr>
+<tr>
+<td>1,000, 100</td>
+<td>250 ms</td>
+<td>99 × 8.55 ≈ 847 ms</td>
+<td>Split</td>
+<td>Handoff fits the budget</td>
+</tr>
+<tr>
+<td>1,000, 2</td>
+<td>250 ms</td>
+<td>1 × 8.55 ≈ 9 ms</td>
+<td>GPU-only</td>
+<td>Almost no decoding to speed up</td>
+</tr>
+<tr>
+<td>6,000, 100</td>
+<td>1,250 ms</td>
+<td>99 × 8.55 ≈ 847 ms</td>
+<td>GPU-only</td>
+<td>Transfer outgrows the decode saving</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="section-how-much-error-the-decision-tolerates">How much error the decision tolerates</h2>
+<p><strong>Throughput drift.</strong> In the worst case at ±5%, the faster processor in each phase loses 5% and the slower gains 5%. The phone's decode saving falls from 8.55 to about 6.83 ms per step, so the example budget drops from 847 to 676 ms. That is a 20% cut from a 5% wobble, because the budget depends on a difference between rates.</p>
+<p>It also gives a quick screen. The threshold stays positive only if the faster processor leads by more than 1.05 / 0.95, or about 10.5%, in <em>both</em> phases. A narrower lead in either one is too fragile to build on.</p>
+<p><strong>Unknown output length.</strong> You choose a strategy before knowing <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>G</mi></mrow></math>. The paper bounds the added latency from prediction errors <sup class="cite"><a href="#ref-1" aria-label="Reference 1">[1]</a></sup>. Under the constant-rate model here, each mispredicted token shifts the comparison with GPU-only by at most 8.55 ms, so missing by 50 tokens costs at most about 428 ms. Split and CPU-only decode at the same rate, so the error doesn't affect the choice between them.</p>
+<h2 id="section-what-batch-size-buys-and-who-pays">What batch size buys, and who pays</h2>
+<p>For decoding, let <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>W</mi></mrow></math> be the weight bytes, <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>K</mi></mrow></math> the KV bytes read per request per step, <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>f</mi></mrow></math> the arithmetic per token and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>B</mi></mrow></math> the batch size. Each step reads the weights once but every request's KV history:</p>
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mi>t</mi><mo stretchy="false">(</mo><mi>B</mi><mo stretchy="false">)</mo><mo>≥</mo><mo>max</mo><mrow><mo stretchy="true" fence="true" form="prefix">(</mo><mfrac><mrow><mi>B</mi><mi>f</mi></mrow><mrow><mi>Π</mi></mrow></mfrac><mo>,</mo><mfrac><mrow><mi>W</mi><mo>+</mo><mi>B</mi><mi>K</mi></mrow><mrow><mi>β</mi></mrow></mfrac><mo stretchy="true" fence="true" form="postfix">)</mo></mrow></mrow></math>
+<p>Aggregate throughput is <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>B</mi><mo>/</mo><mi>t</mi><mo stretchy="false">(</mo><mi>B</mi><mo stretchy="false">)</mo></mrow></math>, and each user waits <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi><mo stretchy="false">(</mo><mi>B</mi><mo stretchy="false">)</mo></mrow></math> per token. While <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>W</mi></mrow></math> dominates, extra requests are nearly free. As <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>B</mi><mi>K</mi></mrow></math> grows, everyone slows down, and bandwidth-limited throughput can never exceed <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>β</mi><mo>/</mo><mi>K</mi></mrow></math>.</p>
+<h3 id="section-a-sizing-example">A sizing example</h3>
+<p>The vLLM paper describes a 13B model on a 40 GB A100 with roughly 65% of memory holding weights and close to 30% holding KV state <sup class="cite"><a href="#ref-3" aria-label="Reference 3">[3]</a></sup>. That is about 26 GB and 12 GB. The remaining inputs are assumptions for a hypothetical accelerator:</p>
+<ul>
+<li>Effective bandwidth of 1.5 TB/s and effective compute of 150 TFLOP/s</li>
+<li>26 GFLOP per token (two operations per parameter)</li>
+<li>0.8 MB of KV per token, so 0.8 GB at 1,000 tokens of context</li>
+</ul>
+<p>At 1,000 tokens of context, compute costs 0.17 ms per request per step and KV reads cost 0.53 ms, so this setup stays bandwidth-bound at every batch size. These are best-case bounds, not predictions:</p>
+<div class="table-wrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>Context</th>
+<th>Batch</th>
+<th>Bytes per step</th>
+<th>Step time floor</th>
+<th>Aggregate ceiling</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1,000</td>
+<td>1</td>
+<td>26.8 GB</td>
+<td>17.9 ms</td>
+<td>56 tok/s</td>
+</tr>
+<tr>
+<td>1,000</td>
+<td>8</td>
+<td>32.4 GB</td>
+<td>21.6 ms</td>
+<td>370 tok/s</td>
+</tr>
+<tr>
+<td>1,000</td>
+<td>15 (memory full)</td>
+<td>38.0 GB</td>
+<td>25.3 ms</td>
+<td>592 tok/s</td>
+</tr>
+<tr>
+<td>4,000</td>
+<td>3 (memory full)</td>
+<td>35.6 GB</td>
+<td>23.7 ms</td>
+<td>126 tok/s</td>
+</tr>
+</tbody>
+</table></div>
+<p>Going from 1 to 15 requests raises the throughput ceiling about 10.6 times, while the per-token floor rises about 1.4 times. That is a good trade. Here capacity runs out before per-token latency becomes painful, and quadrupling the context cuts the ceiling by nearly 80%.</p>
+<p>So KV memory management is a throughput feature. The vLLM authors' profiling found only 20.4%–38.2% of KV cache memory held actual token states in the existing systems they examined <sup class="cite"><a href="#ref-3" aria-label="Reference 3">[3]</a></sup>. Wasted KV space directly reduces <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>B</mi></mrow></math>. Leave headroom too: the table has no room for contexts to grow during generation.</p>
+<h3 id="section-prefill-is-what-users-notice">Prefill is what users notice</h3>
+<p>The table covers decode-only steps. Real servers also admit new prompts, and the Sarathi-Serve authors show generation stalls in vLLM, as evaluated in their 2024 preprint, lasting over several seconds <sup class="cite"><a href="#ref-4" aria-label="Reference 4">[4]</a></sup>.</p>
+<p>Take the same hypothetical accelerator with 11 running requests at 1,000 tokens each. They hold 8.8 GB of KV, leaving just enough of the 12 GB for a new 4,000-token prompt, which needs 3.2 GB. A decode step reads 26 + 8.8 = 34.8 GB, so its floor is 23.2 ms.</p>
+<p>Prefilling the new prompt needs at least 4,000 × 26 GFLOP / 150 TFLOP/s ≈ 693 ms. If that runs as one block, the 11 users see a gap of at least 693 ms instead of about 23 ms.</p>
+<p>Chunked prefill splits the prompt and mixes the pieces with ongoing decodes, which makes iteration latency nearly independent of total prompt length <sup class="cite"><a href="#ref-4" aria-label="Reference 4">[4]</a></sup>. The roofline view explains why this can be cheap: a bandwidth-bound decode step has idle compute. In 23.2 ms, the accelerator could process about 133 tokens. Eleven are decodes, leaving room for roughly 122 prefill tokens.</p>
+<div class="table-wrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>Prefill policy</th>
+<th>Step time floor</th>
+<th>Iterations</th>
+<th>Prefill time floor</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>One block</td>
+<td>693 ms</td>
+<td>1</td>
+<td>693 ms</td>
+</tr>
+<tr>
+<td>512-token chunks</td>
+<td>about 91 ms</td>
+<td>8</td>
+<td>about 0.71 s</td>
+</tr>
+<tr>
+<td>122-token chunks</td>
+<td>about 23 ms</td>
+<td>33</td>
+<td>about 0.77 s</td>
+</tr>
+</tbody>
+</table></div>
+<p>In this idealised case, the small chunk protects ongoing users for about 11% more prefill time. Real chunks also re-read earlier KV state and carry per-iteration overhead, so treat 122 as a starting point for tuning.</p>
+<h2 id="section-where-the-simple-model-breaks">Where the simple model breaks</h2>
+<p><strong>The split prediction is unvalidated here.</strong> The phone calculation combines throughputs measured separately for each phase and processor. It assumes those rates survive a mid-request switch and that <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi></mrow></math> captures every cost of switching. Only an end-to-end split run can confirm that.</p>
+<p><strong>It misses interference.</strong> Put identical GPUs on both sides and <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>H</mi><mo>*</mo></msup></mrow></math> is zero: no phase runs faster elsewhere, so splitting never helps one isolated request. Yet DistServe splits across GPUs and gains. Its authors illustrate why with a 13B model on an A100, using a synthetic workload of 512 input and 64 output tokens. Measured as goodput, the request rate served at 90% attainment of the latency targets, a colocated GPU manages about 1.6 requests/s. A dedicated GPU reaches 5.6 for prefill or 10 for decoding, so two prefill GPUs plus one decode GPU would ideally give 3.3 per GPU, or 2.1 times more <sup class="cite"><a href="#ref-2" aria-label="Reference 2">[2]</a></sup>. The gain comes from removing contention and sizing each phase separately. For servers, use goodput under latency targets, not the handoff threshold.</p>
+<p><strong>Peak specifications don't choose the processor.</strong> Roofline gives lower bounds on time. The threshold depends on achieved rates, which shift with kernels and numerical precision, and the preprint highlights precision's role in processor selection <sup class="cite"><a href="#ref-1" aria-label="Reference 1">[1]</a></sup>. Changing quantization or runtime means measuring all four rates again.</p>
+<p><strong>Rates aren't constant.</strong> Decode slows as KV history grows, and sustained phone workloads may throttle. Either can move the real totals away from the constant-rate ones above. Measure at your real context lengths and after warm-up.</p>
+<p><strong>The bottleneck moves.</strong> The RooflineDiag preprint finds quantization most useful for memory-bound generation <sup class="cite"><a href="#ref-6" aria-label="Reference 6">[6]</a></sup>. But compressing weights can leave the KV cache as the dominant decode traffic <sup class="cite"><a href="#ref-1" aria-label="Reference 1">[1]</a></sup>. In the formula, shrinking <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>W</mi></mrow></math> makes <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>B</mi><mi>K</mi></mrow></math> matter sooner.</p>
+<p><strong>Energy is absent here.</strong> A split that saves 300 ms but keeps two processors awake may be a poor trade on battery. This latency model can't tell you.</p>
+<h2 id="section-what-to-do-with-this">What to do with this</h2>
+<ul>
+<li><strong>On-device, mixed workloads:</strong> measure four throughputs and the handoff cost at two or more prompt lengths. Consider splitting if the faster processor leads by well over 10% in each phase and the handoff uses less than about half the budget. The half is a judgement call to absorb drift. Then confirm with a timed end-to-end split before committing.</li>
+<li><strong>On-device, very short outputs:</strong> skip the split. There is too little decode time to recover.</li>
+<li><strong>Single-server deployments:</strong> fix KV waste first, then raise the batch size until inter-token latency or memory stops you, then tune the prefill chunk.</li>
+<li><strong>Multi-GPU services:</strong> consider disaggregation when you can't meet first-token and per-token targets together. DistServe's authors call the transfer overhead insubstantial in modern GPU clusters <sup class="cite"><a href="#ref-2" aria-label="Reference 2">[2]</a></sup>; verify that on your own network.</li>
+<li><strong>Wait</strong> if your runtime can't share or convert KV state between backends. Building that path is the real project, and the 19-of-20 result shows potential benefit, not that the handoff is cheap enough to collect it.</li>
+</ul>
+            </div>
+            <section class="references" aria-labelledby="references">
+                <h2 id="references">References</h2>
+                <ol>
+                    <li id="ref-1"><a href="https://arxiv.org/abs/2612.51084" rel="noopener noreferrer" target="_blank">Understanding the Principles and Techniques of Efficient LLM Inference</a> <span>Preprint, not peer reviewed</span></li>
+                    <li id="ref-2"><a href="https://arxiv.org/abs/2401.09670" rel="noopener noreferrer" target="_blank">DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving</a> <span>Preprint, not peer reviewed</span></li>
+                    <li id="ref-3"><a href="https://arxiv.org/abs/2309.06180" rel="noopener noreferrer" target="_blank">Efficient Memory Management for Large Language Model Serving with PagedAttention</a> <span>Preprint, not peer reviewed</span></li>
+                    <li id="ref-4"><a href="https://arxiv.org/abs/2403.02310" rel="noopener noreferrer" target="_blank">Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve</a> <span>Preprint, not peer reviewed</span></li>
+                    <li id="ref-5"><a href="https://arxiv.org/abs/2402.16363" rel="noopener noreferrer" target="_blank">LLM Inference Unveiled: Survey and Roofline Model Insights</a> <span>Preprint, not peer reviewed</span></li>
+                    <li id="ref-6"><a href="https://arxiv.org/abs/2602.11506" rel="noopener noreferrer" target="_blank">From Throughput to Deployment Decisions: Roofline-Based Diagnosis for On-Device LLM Inference</a> <span>Preprint, not peer reviewed</span></li>
+                </ol>
+            </section>
+            <p class="disclosure">Found an error? <a href="../../#contact">Let me know</a>.</p>
+            <ul class="tag-list" aria-label="Tags"><li>LLM inference</li><li>Performance modeling</li><li>Heterogeneous computing</li><li>LLM serving</li><li>On-device AI</li></ul>
+            <div class="share">
+                <a class="btn btn-primary" target="_blank" rel="noopener" href="https://www.linkedin.com/sharing/share-offsite/?url=https%3A//abishpius.github.io/Abishpius/blog/when-to-split-prefill-and-decode-across-processors-and-what-batch/"><i class="fab fa-linkedin" aria-hidden="true"></i>&nbsp;Share on LinkedIn</a>
+                <button type="button" class="btn btn-secondary" id="copy-url" data-url="https://abishpius.github.io/Abishpius/blog/when-to-split-prefill-and-decode-across-processors-and-what-batch/">Copy link</button>
+            </div>
+            <nav class="post-nav" aria-label="More articles">
+            </nav>
+        </article>
+    </main>
+    <footer class="footer">
+        <div class="container">
+            <p>&copy; <span id="year"></span> Abish Pius. All rights reserved.</p>
+            <a href="../../rss.xml">RSS</a>
+        </div>
+    </footer>
+    <script src="../../script.js"></script>
+    <script src="../../assets/blog/blog.js"></script>
+</body>
+</html>
